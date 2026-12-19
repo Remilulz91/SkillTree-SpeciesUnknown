@@ -63,13 +63,14 @@ function logOnce(key, fmt, ...)
     log(fmt, ...)
 end
 
--- Time a piece of work; "PERF" line in debug mode, "SLOW" line above 8 ms in any case
-function timed(name, fn, ...)
+-- Time a piece of work; "PERF" line in debug mode, "SLOW" line above slowMs (default 8 ms).
+-- v0.2: menu clicks allow 25 ms (one-off; the game's own navigation rebuild takes ~10 ms)
+function timed(name, fn, slowMs)
     local t0 = os.clock()
-    local ok, err = pcall(fn, ...)
+    local ok, err = pcall(fn)
     local dt = (os.clock() - t0) * 1000
     if not ok then logErr(name, err) end
-    if dt > 8 then log("SLOW %s: %.1f ms", name, dt)
+    if dt > (slowMs or 8) then log("SLOW %s: %.1f ms", name, dt)
     else dlog("PERF %s: %.2f ms", name, dt) end
     return ok, err
 end

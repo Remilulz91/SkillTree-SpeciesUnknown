@@ -46,7 +46,7 @@ MENU = {
 TEXT = {
     button = { "Skills", "Compétences" },
     title  = { "Skills", "Compétences" },
-    body   = { "The crew's skill tree is coming soon.\nThis page will hold it.",
+    body   = { "The crew's skill tree is coming soon.\nThis page will hold it.",   -- (fallback)
                "L'arbre de compétences de l'équipage arrive bientôt.\nIl s'affichera sur cette page." },
     back   = { "Back", "Retour" },
 }
@@ -339,6 +339,10 @@ function buildPanel(page, menu, st)
         applySlot(col:AddChild(title), readSlot(titleRow))
     end
     if up then applySlot(col:AddChild(up), readSlot(readProp(cp, "ImgSeparatorUp"))) end
+    -- v0.2: the tree in place of the waiting text (the text stays if the tree cannot be built)
+    local okT, hasTree = pcall(buildTree, menu, page, col, st)
+    if not okT then logErr("tree", hasTree) hasTree = false end
+    if hasTree then body = nil end
     if body then
         setText(body, L(TEXT.body))
         pcall(function() body:SetAutoWrapText(true) end)
@@ -377,6 +381,7 @@ function openPanel(page)
     if not panel then return end
     setText(live(st.title), L(TEXT.title))
     setText(live(st.body), L(TEXT.body))
+    pcall(refreshTree, st)
     local back = live(st.back)
     if back then setText(readProp(back, "TxtMain"), L(TEXT.back)) end
     local sw = menu.WanaCross_WidgetSwitcher
@@ -386,7 +391,12 @@ function openPanel(page)
     panel:SetVisibility(VIS_SELF_HIT_INVISIBLE)
     st.open = true
     if back and cfg.gamepadNav then
-        wanaRegister(menu, { readProp(back, "WanaCross_Button") }, "on the Skills page")
+        local list = { readProp(back, "WanaCross_Button") }
+        for _, en in pairs(st.nodes or {}) do
+            local b = live(en)
+            if b then list[#list + 1] = readProp(b, "WanaCross_Button") end
+        end
+        wanaRegister(menu, list, "on the Skills page")
         local inter = readProp(menu, "widgetInteractor")
         pcall(function() inter:ForceFocus(back.WanaCross_Button, 0) end)
     end
@@ -419,7 +429,7 @@ function onPageEvent(ctx, closeIt)
         timed("menu", function()
             ensureButton(page)
             if closeIt then closePanel(page, "menu reopened") end
-        end)
+        end, 25)
     end)
 end
 
@@ -430,9 +440,11 @@ function onButtonClick(ctx)
     ExecuteInGameThread(function()
         local page = safe(function() return StaticFindObject(o.page) end)
         if not valid(page) then return end
-        timed(o.role == "open" and "open page" or "close page", function()
-            if o.role == "open" then openPanel(page) else closePanel(page, "back") end
-        end)
+        timed(o.role, function()
+            if o.role == "open" then openPanel(page)
+            elseif o.role == "node" then selectSkill(page, o.skill)
+            else closePanel(page, "back") end
+        end, 25)
     end)
 end
 

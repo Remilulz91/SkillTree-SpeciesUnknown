@@ -10,8 +10,8 @@ next to **CHALLENGES**. Third mod of the series, after
 
 ## Status
 
-**In development — no release yet.** Current step: v0.1, the **Skills** button in the Escape menu
-(under *Challenges*) and an empty page. Diagnostic: `mods/SkillTreeDiag` (read-only, v0.3).
+**In development — no release yet.** Current step: v0.2, the tree drawn on the **Skills** page
+(Escape menu, under *Challenges*), display only. Diagnostic: `mods/SkillTreeDiag` (read-only, v0.3).
 
 The mod's texts follow the game's language: French when the game is in French, English otherwise
 (read from the game's own *Challenges* button every time the menu opens; `language` in
@@ -29,6 +29,21 @@ overpowered.
 - **Edited in the lobby / ship only**; read-only during a mission. Free respec in the lobby.
 - **Host-side effects only** in v1 (what the server decides: health, damage...).
 - Kill switch in `config.lua`, saved in the mod's own file (the game's save is never touched).
+
+## The tree
+
+Two groups, never mixed: **Crew** bonuses apply to every player (values the host's game decides
+for everyone), **Host** bonuses to the host only (values each player's own game computes).
+Skills of a branch unlock in order; each costs **1 point + U.Credits** (2 000 / 4 000 / 7 000 /
+10 000 by rank, inside the game's own upgrade prices). **1 point per successful mission, 8 at most**
+for 13 skills: you pick a specialisation. Respec in the lobby gives the points back, not the credits.
+
+| CREW — Survival | CREW — Combat | CREW — Mobility | HOST — Stamina |
+|---|---|---|---|
+| Max HP +10 | Spread -10% | Speed +4% | Recovery +15% |
+| Damage taken -5% | Damage +5% | Speed +4% | Use -10% |
+| Max HP +10 | Max ammo +15% | | Slide +10% |
+| Damage taken -5% | Damage +5% | | |
 
 ## Project layout
 
@@ -57,6 +72,11 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 ## Changelog
 
 _No release yet._ Development versions:
+
+- **0.2.0** — the tree on the Skills page: Crew (Survival, Combat, Mobility) and Host (Stamina)
+  side by side with a separator, the points line, every skill as a game menu button (mouse and
+  gamepad), owned / next / locked looks, and the selected skill's details (effect, who gets it,
+  cost, state). Display only: points, purchases and effects come next.
 
 - **0.1.2** — gamepad: the menu's navigation (WanaCross) keeps its own button list and its own
   neighbours and ignores the engine's navigation. Our buttons are now registered with it

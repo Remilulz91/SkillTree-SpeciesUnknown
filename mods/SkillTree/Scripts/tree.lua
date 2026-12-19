@@ -1,0 +1,231 @@
+-- SkillTree / tree.lua - the tree drawn on the Skills page (v0.2: display only).
+--
+-- Layout, inside the page built by menu.lua (between the top separator and the info text):
+--
+--   Points: 0 / 8
+--   CREW                                        ‖  HOST
+--   Survival     Combat        Mobility         ‖  Stamina
+--   [skill]      [skill]       [skill]          ‖  [skill]
+--   ...                                         ‖  note: host only
+--   ---------------------------------------------------------------
+--   info: the selected skill (effect, who gets it, cost, state)
+--
+-- Every skill is a WBP_MainButton_C of the game (same look as the menu, mouse and gamepad),
+-- registered with the menu's WanaCross navigation. Look of a skill: owned = filled button,
+-- next to buy = normal, locked = dimmed. A click selects the skill and shows its details
+-- (v0.3: a second click buys it).
+
+if not cfg.enabled then return end
+
+ROMAN = { "I", "II", "III", "IV" }
+TREE = {
+    nodeWidth = 236, nodeHeight = 52, nodeFont = 15,
+    columnGap = 10, groupGap = 24,
+    lockedOpacity = 0.4,
+}
+TEXT.points  = { "Points: %d / %d  -  %d to spend", "Points : %d / %d  -  %d à dépenser" }
+TEXT.pick    = { "Select a skill to see what it does.",
+                 "Sélectionnez une compétence pour voir ce qu'elle apporte." }
+TEXT.cost    = { "Cost: 1 point + %s U.Credits", "Coût : 1 point + %s U.Crédits" }
+TEXT.forCrew = { "Whole crew", "Tout l'équipage" }
+TEXT.forHost = { "Host only", "Hôte uniquement" }
+TEXT.state = {
+    owned     = { "Unlocked.", "Débloquée." },
+    available = { "Available: click again to unlock it (coming in the next version).",
+                  "Disponible : cliquez à nouveau pour la débloquer (prochaine version)." },
+    ["next"]  = { "No point left: points are earned by completing missions.",
+                  "Plus de point : les points se gagnent en réussissant des missions." },
+    locked    = { "Locked: unlock the skills above it first.",
+                  "Verrouillée : débloquez d'abord les compétences au-dessus." },
+}
+
+---------------------------------------------------------------------------
+-- Pieces
+---------------------------------------------------------------------------
+function setFontSize(tb, size)
+    pcall(function()
+        local f = tb.Font
+        f.Size = size
+        tb:SetFont(f)
+    end)
+end
+
+function newText(src, outer, text, size)
+    local tb = cloneText(src, outer)
+    if not tb then return nil end
+    setText(tb, text)
+    if size then setFontSize(tb, size) end
+    return tb
+end
+
+function hbox(outer) return construct("HorizontalBox", outer) end
+function vbox(outer) return construct("VerticalBox", outer) end
+
+function addTo(panel, child, slot)
+    local s = safe(function() return panel:AddChild(child) end)
+    applySlot(s, slot)
+    return s
+end
+
+-- a skill button in a fixed-size box
+function newNode(menu, chall, outer, label)
+    local box = construct("SizeBox", outer)
+    local b = newMenuButton(menu, chall, label)
+    if not box or not b then return nil end
+    pcall(function() box:SetWidthOverride(TREE.nodeWidth) end)
+    pcall(function() box:SetHeightOverride(TREE.nodeHeight) end)
+    pcall(function() b.FontSize = TREE.nodeFont end)
+    pcall(function() b:PreConstruct(false) end)
+    setText(readProp(b, "TxtMain"), label)
+    box:AddChild(b)
+    return box, b
+end
+
+---------------------------------------------------------------------------
+-- Build (once per menu; texts and states are refreshed by refreshTree)
+---------------------------------------------------------------------------
+-- col: the page's VerticalBox; returns true when the tree is in place
+function buildTree(menu, page, col, st)
+    local tree = readProp(menu, "WidgetTree")
+    local cp = readProp(menu, "WBP_PauseMenu_ChallengePage")
+    local chall = readProp(page, "WBP_MainButtonChallenges")
+    local txtSrc = readProp(cp, "TxtReturnLobbyCompleted")
+    local sepSrc = readProp(cp, "ImgSeparatorUp")
+    if not valid(tree) or not valid(chall) then return false end
+    st.nodes, st.headers, st.widgets = {}, {}, {}
+
+    -- points line
+    local pts = newText(txtSrc, tree, "", 18)
+    if pts then
+        addTo(col, pts, { pad = { Left = 0, Top = 8, Right = 0, Bottom = 8 }, h = ALIGN_CENTER })
+        st.pointsText = entry(pts)
+    end
+
+    -- the two groups side by side
+    local row = hbox(tree)
+    if not row then return false end
+    addTo(col, row, { pad = { Left = 20, Top = 4, Right = 20, Bottom = 4 }, size = { Value = 1.0, SizeRule = 1 },
+        h = ALIGN_CENTER, v = 1 })
+    local function group(gkey)
+        local g = vbox(tree)
+        local label = newText(txtSrc, tree, L(GROUPS[gkey].name), 20)
+        if label then
+            addTo(g, label, { pad = { Left = 0, Top = 0, Right = 0, Bottom = 10 }, h = ALIGN_CENTER })
+            st.headers[#st.headers + 1] = { w = entry(label), text = GROUPS[gkey].name }
+        end
+        local cols = hbox(tree)
+        addTo(g, cols, { h = ALIGN_CENTER })
+        return g, cols
+    end
+    local crew, crewCols = group("crew")
+    local host, hostCols = group("host")
+
+    local buttons = {}
+    for _, b in ipairs(BRANCHES) do
+        local cols = b.group == "host" and hostCols or crewCols
+        local c = vbox(tree)
+        local head = newText(txtSrc, tree, L(b.name), 17)
+        if head then
+            addTo(c, head, { pad = { Left = 0, Top = 0, Right = 0, Bottom = 8 }, h = ALIGN_CENTER })
+            st.headers[#st.headers + 1] = { w = entry(head), text = b.name }
+        end
+        for _, s in ipairs(b.skills) do
+            local box, btn = newNode(menu, chall, tree, L(s.label))
+            if box then
+                addTo(c, box, { pad = { Left = 0, Top = 4, Right = 0, Bottom = 4 }, h = ALIGN_CENTER })
+                st.nodes[s.key] = entry(btn)
+                ST.ours[fullName(btn)] = { role = "node", page = pageKey(page), skill = s.key }
+                buttons[#buttons + 1] = readProp(btn, "WanaCross_Button")
+                if valid(chall) then copyProps(readProp(chall, "WanaCross_Button"), readProp(btn, "WanaCross_Button"), WANA_BLOCKS) end
+            end
+        end
+        addTo(cols, c, { pad = { Left = TREE.columnGap, Top = 0, Right = TREE.columnGap, Bottom = 0 }, v = 1 })
+    end
+
+    -- host note under its column
+    local note = newText(txtSrc, tree, L(GROUPS.host.note), 13)
+    if note then
+        pcall(function() note:SetAutoWrapText(true) end)
+        pcall(function() note:SetJustification(JUSTIFY_CENTER) end)
+        local nb = construct("SizeBox", tree)
+        if nb then
+            pcall(function() nb:SetWidthOverride(TREE.nodeWidth) end)
+            nb:AddChild(note)
+            addTo(host, nb, { pad = { Left = 0, Top = 10, Right = 0, Bottom = 0 }, h = ALIGN_CENTER })
+        end
+        st.headers[#st.headers + 1] = { w = entry(note), text = GROUPS.host.note }
+    end
+
+    -- crew | separator | host
+    addTo(row, crew, { pad = { Left = 0, Top = 0, Right = TREE.groupGap, Bottom = 0 }, v = 1 })
+    local vs = construct("SizeBox", tree)
+    local line = cloneImage(sepSrc, tree)
+    if vs and line then
+        pcall(function() vs:SetWidthOverride(2) end)
+        vs:AddChild(line)
+        addTo(row, vs, { v = ALIGN_FILL })
+    end
+    addTo(row, host, { pad = { Left = TREE.groupGap, Top = 0, Right = 0, Bottom = 0 }, v = 1 })
+
+    -- info text: the selected skill
+    local info = newText(txtSrc, tree, L(TEXT.pick), 15)
+    if info then
+        pcall(function() info:SetAutoWrapText(true) end)
+        pcall(function() info:SetJustification(JUSTIFY_CENTER) end)
+        local ib = construct("SizeBox", tree)
+        if ib then
+            pcall(function() ib:SetHeightOverride(96) end)
+            ib:AddChild(info)
+            addTo(col, ib, { pad = { Left = 40, Top = 6, Right = 40, Bottom = 6 }, h = ALIGN_FILL })
+        end
+        st.info = entry(info)
+    end
+
+    st.treeButtons = buttons
+    log("TREE: built (%d skills in %d branches)", #buttons, #BRANCHES)
+    return true
+end
+
+---------------------------------------------------------------------------
+-- Refresh: language, points, skill looks, info text
+---------------------------------------------------------------------------
+function skillInfo(key)
+    local e = SKILL_BY_KEY[key]
+    if not e then return L(TEXT.pick) end
+    local who = e.branch.group == "host" and TEXT.forHost or TEXT.forCrew
+    local state = skillState(key)
+    return string.format("%s %s - %s (%s)\n%s\n%s  -  %s", L(e.branch.name), ROMAN[e.rank] or tostring(e.rank),
+        L(e.skill.label), L(who), L(e.skill.text), string.format(L(TEXT.cost), fmtCredits(skillPrice(key))),
+        L(TEXT.state[state]))
+end
+
+function refreshTree(st)
+    if not st or not st.nodes then return end
+    local left, used = pointsLeft()
+    setText(live(st.pointsText), string.format(L(TEXT.points), used, MAX_POINTS, left))
+    for _, h in ipairs(st.headers or {}) do setText(live(h.w), L(h.text)) end
+    for key, en in pairs(st.nodes) do
+        local b = live(en)
+        if b then
+            local e = SKILL_BY_KEY[key]
+            setText(readProp(b, "TxtMain"), L(e.skill.label))
+            local state = skillState(key)
+            local filled = state == "owned"
+            if readProp(b, "filledButton") ~= filled then
+                pcall(function() b.filledButton = filled end)
+                pcall(function() b:PreConstruct(false) end)
+                setText(readProp(b, "TxtMain"), L(e.skill.label))
+            end
+            pcall(function() b:SetRenderOpacity(state == "locked" and TREE.lockedOpacity or 1.0) end)
+        end
+    end
+    setText(live(st.info), st.selected and skillInfo(st.selected) or L(TEXT.pick))
+end
+
+function selectSkill(page, key)
+    local st = ST.pages[pageKey(page) or ""]
+    if not st then return end
+    st.selected = key
+    refreshTree(st)
+    dlog("TREE: %s selected (%s)", key, skillState(key))
+end
