@@ -75,6 +75,8 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.2.6** — `showWallet` option: the U.Credits wallet (top right) stays visible on the Skills page
+  by default (skills cost U.Credits); `false` hides it like the game's other pages.
 - **0.2.5** — page size copied from the game (measured with SkillTreeDiag v0.5): the Skills page
   fills the same area as Challenges (no margin of its own), the columns share the width in
   proportion (crew 3/4, host 1/4, every column the same width, no fixed width) so it follows any

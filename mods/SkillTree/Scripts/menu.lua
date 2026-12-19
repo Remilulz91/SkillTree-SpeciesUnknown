@@ -207,6 +207,21 @@ function tween(st, en, from, to, seconds, slide, onDone)
     end)
 end
 
+-- v0.2.6: the U.Credits wallet (WBP_WalletOverlay, top right) on the Skills page: shown by
+-- default (skills cost U.Credits), hidden like the game's other pages with showWallet = false.
+-- Its own visibility is saved before hiding it and given back when the page closes.
+function setWallet(menu, st, visible)
+    local w = readProp(menu, "WBP_WalletOverlay")
+    if not valid(w) then return end
+    if visible then
+        if st.walletVis ~= nil then pcall(function() w:SetVisibility(st.walletVis) end) st.walletVis = nil end
+    else
+        local v = safe(function() return w:GetVisibility() end)
+        if type(v) == "number" and v ~= VIS_COLLAPSED then st.walletVis = v end
+        pcall(function() w:SetVisibility(VIS_COLLAPSED) end)
+    end
+end
+
 function setOpacity(en, v)
     local w = live(en)
     if w then
@@ -450,6 +465,7 @@ function openPanel(page)
     local function show()
         local s2, p2 = live(st.sw), live(st.panel)
         if s2 then s2:SetVisibility(VIS_COLLAPSED) end
+        setWallet(menu, st, cfg.showWallet)
         setOpacity(st.sw, 1.0)
         if p2 then p2:SetVisibility(VIS_SELF_HIT_INVISIBLE) end
         if cfg.pageAnimation then
@@ -496,6 +512,7 @@ function closePanel(page, why)
         if p2 then p2:SetVisibility(VIS_COLLAPSED) end
         setOpacity(st.panel, 1.0)
         if menu then pcall(function() menu.WanaCross_WidgetSwitcher:SetVisibility(st.swVis or VIS_SELF_HIT_INVISIBLE) end) end
+        if menu then setWallet(menu, st, true) end
         if menu and cfg.gamepadNav then wanaRegister(menu, {}, "back on the menu") end
     end
     if why == "menu reopened" or not cfg.pageAnimation then
