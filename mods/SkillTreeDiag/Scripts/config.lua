@@ -1,4 +1,4 @@
--- SkillTreeDiag - configuration (v0.3)
+-- SkillTreeDiag - configuration (v0.4)
 -- READ-ONLY diagnostic: nothing in the game is modified.
 --
 -- Goal: find what the SkillTree mod needs before writing it:
@@ -23,6 +23,7 @@ return {
         monitor = "F7",  -- widget tracker ON/OFF: logs widgets entering / leaving the screen
         hooks   = "F8",  -- function spy ON/OFF (turn it OFF before leaving a mission!)
         nav     = "F9",  -- v0.3: gamepad navigation dump (WanaCross) of the open Escape menu
+        anim    = "F1",  -- v0.4: page animation spy ON/OFF (open the Escape menu first)
     },
 
     -- UI ----------------------------------------------------------------
@@ -90,6 +91,10 @@ return {
     navHookPatterns = { "nav", "focus", "hover", "select", "button", "move", "dir", "activate",
                         "register", "setup", "input", "cross", "widget", "target", "next", "prev" },
     navHookExclude = { "tick", "^executeubergraph", "^bpi_footsteps", "anim" },
+    -- v0.4: page animation spy: the menu's page switch is spied and every page of the menu
+    -- (and its first two levels of children) is sampled while a switch plays
+    animSampleMs = 15,
+    animSampleSeconds = 3,  -- sampling stops this long after the last switch
     maxHooks = 150,    -- v0.2: game hooks installed first, menu hooks after
     logHookInstall = false,   -- true: one "HOOK +" line per installed hook
     hookDedupSeconds = 2.0,   -- an identical call is shown again only after this delay

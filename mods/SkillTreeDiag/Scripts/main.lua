@@ -1,4 +1,4 @@
--- SkillTreeDiag v0.3 - UE4SS (Lua) diagnostic for Species: Unknown
+-- SkillTreeDiag v0.4 - UE4SS (Lua) diagnostic for Species: Unknown
 -- Author: Remilulz_91
 --
 -- Prepares the SkillTree mod (a skill tree opened from the Escape menu, next to CHALLENGES):
@@ -29,10 +29,15 @@
 --     interaction component (class + arrays listed), the WanaCross_Button class (native level
 --     too) and, side by side, every value of the CHALLENGES button and of our SKILLS button;
 --   - Alt+F8 now spies the gamepad navigation (game hooks off: hookGame = false).
+-- v0.4 (SkillTree v0.2.3: our transition does not move like the game's):
+--   - Alt+F1: page animation spy. Lists every WidgetAnimation of the menu's pages with its
+--     length, spies the menu's page switch (_LaunchSwitchPage, SwitchPage, GetAnimInfo) and,
+--     while a switch plays, samples opacity / translation / scale / angle of every page and of
+--     its first two levels of children every 15 ms (changes only, time in ms).
 --
 -- READ-ONLY: no property written, no function blocked, no widget created.
 
-local VERSION = "0.3.0"
+local VERSION = "0.4.0"
 local MOD = "SkillTreeDiag"
 
 ---------------------------------------------------------------------------
@@ -48,6 +53,8 @@ default("keys", { summary = "F2", marker = "F3", ui = "F5", stats = "F6", monito
 default("hookGame", false)
 default("navHookPatterns", { "nav", "focus", "hover", "select", "button", "register", "setup" })
 default("navHookExclude", { "tick", "^executeubergraph" })
+default("animSampleMs", 15)
+default("animSampleSeconds", 3)
 default("uiClassPatterns", { "pause", "menu", "escape", "challenge", "quest", "option" })
 default("treeMaxDepth", 30)
 default("treeMaxLines", 2000)
@@ -801,6 +808,162 @@ local function navDump()
 end
 
 ---------------------------------------------------------------------------
+-- Alt+F1 - page animation spy (v0.4)
+---------------------------------------------------------------------------
+local anim = { on = false, hooks = {}, last = {}, t0 = nil, lastSwitch = 0, gen = 0, busy = false }
+
+local function animLength(a)
+    local s = safe(function() return a:GetStartTime() end)
+    local e = safe(function() return a:GetEndTime() end)
+    if type(s) == "number" and type(e) == "number" then return string.format("%.2f s (%.2f -> %.2f)", e - s, s, e) end
+    return "length ?"
+end
+
+-- WidgetAnimation properties of a user widget (all its Blueprint levels)
+local function listAnims(w, label)
+    for _, l in ipairs(classChain(w)) do
+        if STOP[l.name] then break end
+        for _, p in ipairs(propList(l.cls)) do
+            if p.type == "ObjectProperty" then
+                local v = readProp(w, p.name)
+                if valid(v) and className(v) == "WidgetAnimation" then
+                    log("    %s.%s : %s", label, p.name, animLength(v))
+                end
+            end
+        end
+    end
+end
+
+local function fmtTransform(w)
+    local rt = readProp(w, "RenderTransform")
+    local f = function(x) return type(x) == "number" and string.format("%.1f", x) or "?" end
+    local tx = safe(function() return rt.Translation.X end)
+    local ty = safe(function() return rt.Translation.Y end)
+    local sx = safe(function() return rt.Scale.X end)
+    local sy = safe(function() return rt.Scale.Y end)
+    local an = safe(function() return rt.Angle end)
+    local op = safe(function() return w:GetRenderOpacity() end) or readProp(w, "RenderOpacity")
+    local co = readProp(w, "ColorAndOpacity")
+    local ca = safe(function() return co.A end)
+    return string.format("op=%s tr=(%s,%s) sc=(%s,%s) ang=%s vis=%s%s", f(op), f(tx), f(ty), f(sx), f(sy), f(an),
+        wvis(w), type(ca) == "number" and (" colA=" .. f(ca)) or "")
+end
+
+local function sampleTargets()
+    local menu = openMenu()
+    if not menu then return {} end
+    local out = {}
+    local sw = readProp(menu, "WanaCross_WidgetSwitcher")
+    if valid(sw) then
+        out[#out + 1] = { w = sw, label = "switcher" }
+        for i, page in ipairs(wchildren(sw)) do
+            local pl = "page" .. (i - 1) .. ":" .. shortName(page)
+            out[#out + 1] = { w = page, label = pl }
+            for j, c in ipairs(wchildren(page)) do
+                out[#out + 1] = { w = c, label = pl .. "/" .. shortName(c) }
+                for k, cc in ipairs(wchildren(c)) do
+                    if k <= 3 then out[#out + 1] = { w = cc, label = pl .. "/" .. shortName(c) .. "/" .. shortName(cc) } end
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function animSample()
+    local now = os.clock()
+    if now - anim.lastSwitch > cfg.animSampleSeconds then return end
+    for _, t in ipairs(sampleTargets()) do
+        local s = fmtTransform(t.w)
+        if anim.last[t.label] ~= s then
+            anim.last[t.label] = s
+            log("ANIM %6.0f ms  %-60s %s", (now - (anim.t0 or now)) * 1000, t.label, s)
+        end
+    end
+end
+
+local function animHook(path, label)
+    local ok, pre, post = pcall(RegisterHook, path, function(ctx, ...)
+        local args = { ... }
+        local parts = {}
+        for i = 1, #args do
+            local v = safe(function() return args[i]:get() end)
+            local s = fmtValue(v)
+            if valid(v) and className(v) == "WidgetAnimation" then s = s .. " [" .. animLength(v) .. "]" end
+            parts[#parts + 1] = s
+        end
+        local now = os.clock()
+        if now - anim.lastSwitch > cfg.animSampleSeconds then anim.t0 = now anim.last = {} end
+        anim.lastSwitch = now
+        log("ANIM %6.0f ms  CALL %s(%s)", (now - anim.t0) * 1000, label, table.concat(parts, ", "))
+    end)
+    if ok then anim.hooks[#anim.hooks + 1] = { path = path, pre = pre, post = post }
+    else log("ANIM hook x %s: %s", path, tostring(pre)) end
+end
+
+local function toggleAnim()
+    anim.on = not anim.on
+    anim.gen = anim.gen + 1
+    if not anim.on then
+        for _, h in ipairs(anim.hooks) do pcall(UnregisterHook, h.path, h.pre, h.post) end
+        anim.hooks = {}
+        log("ANIM SPY: OFF")
+        return
+    end
+    local menu = openMenu()
+    if not menu then log("ANIM SPY: open the Escape menu first") anim.on = false return end
+    log("================ ANIM SPY ON ================")
+    log("  menu interDelay = %s", fmtValue(readProp(menu, "interDelay")))
+    listAnims(menu, "menu")
+    local sw = readProp(menu, "WanaCross_WidgetSwitcher")
+    for i, page in ipairs(valid(sw) and wchildren(sw) or {}) do listAnims(page, "page" .. (i - 1) .. ":" .. shortName(page)) end
+    -- the page switch of the menu and the pages' animation info
+    local seen = {}
+    for _, l in ipairs(classChain(menu)) do
+        if STOP[l.name] then break end
+        local funcs = {}
+        safe(function() l.cls:ForEachFunction(function(f) funcs[#funcs + 1] = shortName(f) end) end)
+        for _, fn in ipairs(funcs) do
+            local low = fn:lower()
+            if (low:find("switchpage") or low:find("launchswitch") or low:find("breadcrumb")) and not seen[fn] then
+                seen[fn] = true
+                animHook(objPath(l.cls) .. ":" .. fn, l.name .. ":" .. fn)
+            end
+        end
+    end
+    for i, page in ipairs(valid(sw) and wchildren(sw) or {}) do
+        for _, l in ipairs(classChain(page)) do
+            if STOP[l.name] then break end
+            local funcs = {}
+            safe(function() l.cls:ForEachFunction(function(f) funcs[#funcs + 1] = shortName(f) end) end)
+            for _, fn in ipairs(funcs) do
+                local low = fn:lower()
+                local key = l.name .. ":" .. fn
+                if (low:find("getaniminfo") or low:find("activate") or low:find("fade")) and not seen[key]
+                    and not low:find("ubergraph") then
+                    seen[key] = true
+                    animHook(objPath(l.cls) .. ":" .. fn, key)
+                end
+            end
+        end
+    end
+    log("ANIM SPY: %d hooks - now open a page of the menu (Challenges, Tutorials...) and come back", #anim.hooks)
+    local myGen = anim.gen
+    LoopAsync(cfg.animSampleMs, function()
+        if not anim.on or anim.gen ~= myGen then return true end
+        if not anim.busy and os.clock() - anim.lastSwitch <= cfg.animSampleSeconds then
+            anim.busy = true
+            ExecuteInGameThread(function()
+                local ok, err = pcall(animSample)
+                if not ok then log("ANIM sample error: %s", tostring(err)) end
+                anim.busy = false
+            end)
+        end
+        return false
+    end)
+end
+
+---------------------------------------------------------------------------
 -- Alt+F2 summary / Alt+F3 marker
 ---------------------------------------------------------------------------
 local function summary()
@@ -842,14 +1005,15 @@ end
 
 local prefix = cfg.modifier and (cfg.modifier .. "+") or ""
 log("%s v%s loaded (READ-ONLY). Log: %s", MOD, VERSION, LOG_PATH)
-log("Keys: %s%s UI scan | %s%s stats | %s%s monitor | %s%s hooks | %s%s nav | %s%s marker | %s%s summary",
+log("Keys: %s%s UI scan | %s%s stats | %s%s monitor | %s%s hooks | %s%s nav | %s%s anim | %s%s marker | %s%s summary",
     prefix, cfg.keys.ui, prefix, cfg.keys.stats, prefix, cfg.keys.monitor, prefix, cfg.keys.hooks,
-    prefix, cfg.keys.nav, prefix, cfg.keys.marker, prefix, cfg.keys.summary)
+    prefix, cfg.keys.nav, prefix, cfg.keys.anim or "F1", prefix, cfg.keys.marker, prefix, cfg.keys.summary)
 
 bind(cfg.keys.ui, scanUI, "UI scan")
 bind(cfg.keys.stats, scanStats, "stats scan")
 bind(cfg.keys.monitor, toggleMonitor, "monitor")
 bind(cfg.keys.hooks, toggleHooks, "hooks")
 bind(cfg.keys.nav, navDump, "nav dump")
+bind(cfg.keys.anim or "F1", toggleAnim, "anim spy")
 bind(cfg.keys.marker, marker, "marker")
 bind(cfg.keys.summary, summary, "summary")
