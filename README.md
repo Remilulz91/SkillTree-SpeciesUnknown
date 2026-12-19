@@ -10,7 +10,8 @@ next to **CHALLENGES**. Third mod of the series, after
 
 ## Status
 
-**In development — no release yet.** Current step: diagnostic v0.2 (`mods/SkillTreeDiag`, read-only).
+**In development — no release yet.** Current step: v0.1, the **Skills** button in the Escape menu
+(under *Challenges*) and an empty page. Diagnostic: `mods/SkillTreeDiag` (read-only, v0.2).
 
 ## Design goals
 
@@ -28,7 +29,7 @@ overpowered.
 ## Project layout
 
 ```
-mods/SkillTree/        the mod (to come)
+mods/SkillTree/        the mod
 mods/SkillTreeDiag/    read-only diagnostic (moved to archive/ once the mod works)
 tools/                 install.bat (copy), install-dev.bat (link), uninstall.bat, find-mods.bat
 media/                 Nexus Mods pictures
@@ -50,4 +51,10 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 ## Changelog
 
-_No release yet._
+_No release yet._ Development versions:
+
+- **0.1.0** — Skills button in the Escape menu, right under Challenges (a new instance of the
+  game's own menu button, same look, mouse and gamepad), opening an empty page whose frame,
+  title and separators are copied from the Challenges page; Back brings the menu back, and
+  reopening the menu always shows the menu. Event-driven: nothing runs while the menu is closed
+  (hooks on the menu opening and on button clicks, no scan of the game's widgets).

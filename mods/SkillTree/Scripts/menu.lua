@@ -1,0 +1,375 @@
+-- SkillTree / menu.lua - the SKILLS button in the Escape menu and the skill tree page (v0.1).
+--
+-- Game widgets used (names read by SkillTreeDiag v0.1 / v0.2):
+--   WBP_MainPauseMenuUserWidget_C  the Escape menu: WanaCross_WidgetSwitcher (its pages, inside
+--                                  Overlay_1), WBP_PauseMenu_ChallengePage, RegisterDynWidget
+--   WBP_PauseMenu_MainPage_C       page 0: VerticalBox of SizeBox > WBP_MainButton_C
+--                                  (Resume, Settings, Crew, Tutorials, CHALLENGES, Report bug,
+--                                  Return to lobby, Quit); GiveBackFocusButtonMenuPause and
+--                                  UpdatePastilleChallengeVisibility run when the menu opens
+--   WBP_MainButton_C               one menu button: TxtMain, "In Text", WanaCross_Button and
+--                                  its click event (BndEvt ... OnButtonClickedEvent)
+--
+-- The button: a new WBP_MainButton_C in a SizeBox shaped like the TUTORIALS one, inserted in
+-- the VerticalBox right after the CHALLENGES row. A panel has no "insert at" function in
+-- Lua, so the rows after CHALLENGES are taken out and put back after ours, with their slot
+-- settings (padding, size, alignment) copied into Lua tables first.
+--
+-- The page: a SizeBox > Border > VerticalBox (title, separator, body, separator, BACK button)
+-- whose look is copied from the CHALLENGES page, added to the overlay that holds the menu's
+-- pages. Opening it collapses the game's pages, BACK (or closing the menu) brings them back.
+--
+-- Nothing is kept across frames: pages and our widgets are found again through their path.
+---------------------------------------------------------------------------
+
+MENU = {
+    pagePath = "/Game/Blueprints/Screens/Terminals/Menus/WBP_PauseMenu_MainPage.WBP_PauseMenu_MainPage_C",
+    btnPath = "/Game/Blueprints/Screens/Title/WBP_MainButton.WBP_MainButton_C",
+    btnClick = "BndEvt__WBP_MainButton_WanaCross_Button_K2Node_ComponentBoundEvent_2_OnButtonClickedEvent__DelegateSignature",
+    openEvent = "GiveBackFocusButtonMenuPause",          -- menu opened / back on the main page
+    refreshEvent = "UpdatePastilleChallengeVisibility",   -- menu opened, CHALLENGES clicked
+}
+TEXT = {
+    button = { "Skills", "Compétences" },
+    title  = { "Skills", "Compétences" },
+    body   = { "The crew's skill tree is coming soon.\nThis page will hold it.",
+               "L'arbre de compétences de l'équipage arrive bientôt.\nIl s'affichera sur cette page." },
+    back   = { "Back", "Retour" },
+}
+-- ESlateVisibility / alignment values
+VIS_VISIBLE, VIS_COLLAPSED, VIS_SELF_HIT_INVISIBLE = 0, 1, 4
+ALIGN_FILL, ALIGN_CENTER = 0, 2
+JUSTIFY_CENTER = 1   -- ETextJustify::Center
+
+ST = {
+    hooks = { open = false, refresh = false, click = false },
+    hooksDone = false,
+    ours = {},    -- our buttons: full name -> { role = "open" | "back", page = page path }
+    pages = {},   -- page path -> { btn = entry, panel = entry, back = entry, swVis = number }
+}
+
+if not cfg.enabled then
+    log("SkillTree v%s disabled (config.lua: enabled = false)", VERSION)
+    return
+end
+
+---------------------------------------------------------------------------
+-- Small widget helpers
+---------------------------------------------------------------------------
+function umgClass(name) return safe(function() return StaticFindObject("/Script/UMG." .. name) end) end
+
+function construct(name, outer)
+    local cls = umgClass(name)
+    if not valid(cls) then return nil end
+    local w = safe(function() return StaticConstructObject(cls, outer) end)
+    return valid(w) and w or nil
+end
+
+function copyProps(src, dst, names)
+    for _, n in ipairs(names) do
+        pcall(function() local v = src[n]; if v ~= nil then dst[n] = v end end)
+    end
+end
+
+TEXT_LOOK = { "Font", "ColorAndOpacity", "Justification", "ShadowOffset", "ShadowColorAndOpacity",
+              "TextTransformPolicy", "AutoWrapText", "LineHeightPercentage" }
+IMAGE_LOOK = { "Brush", "ColorAndOpacity", "RenderOpacity" }
+BORDER_LOOK = { "Background", "BrushColor", "Padding", "ContentColorAndOpacity", "DesiredSizeScale" }
+BUTTON_LOOK = { "In Padding", "Justification", "filledButton", "FontSize",
+                "Up Block", "Down Block", "Left Block", "Right Block" }
+
+-- slot settings read into a Lua table (the slot dies when its widget leaves the panel)
+function readSlot(w)
+    local s = readProp(w, "Slot")
+    if not valid(s) then return nil end
+    local t = {}
+    local p = readProp(s, "Padding")
+    if p then t.pad = { Left = p.Left, Top = p.Top, Right = p.Right, Bottom = p.Bottom } end
+    local z = readProp(s, "Size")
+    if z then t.size = { Value = safe(function() return z.Value end), SizeRule = safe(function() return z.SizeRule end) } end
+    t.h = readProp(s, "HorizontalAlignment")
+    t.v = readProp(s, "VerticalAlignment")
+    return t
+end
+
+function applySlot(slot, t)
+    if not valid(slot) or not t then return end
+    if t.pad then pcall(function() slot:SetPadding(t.pad) end) end
+    if t.size and t.size.Value ~= nil then pcall(function() slot:SetSize(t.size) end) end
+    if t.h ~= nil then pcall(function() slot:SetHorizontalAlignment(t.h) end) end
+    if t.v ~= nil then pcall(function() slot:SetVerticalAlignment(t.v) end) end
+end
+
+function cloneText(src, outer)
+    local tb = construct("TextBlock", outer)
+    if tb and valid(src) then copyProps(src, tb, TEXT_LOOK) end
+    return tb
+end
+
+function cloneImage(src, outer)
+    local img = construct("Image", outer)
+    if img and valid(src) then copyProps(src, img, IMAGE_LOOK) end
+    return img
+end
+
+-- a SizeBox with the same size overrides as `model`
+function sizeBoxLike(model, outer)
+    local box = construct("SizeBox", outer)
+    if not box or not valid(model) then return box end
+    for _, n in ipairs({ "WidthOverride", "HeightOverride", "MinDesiredWidth", "MinDesiredHeight",
+                         "MaxDesiredWidth", "MaxDesiredHeight" }) do
+        if readProp(model, "bOverride_" .. n) == true then
+            local v = readProp(model, n)
+            if type(v) == "number" then pcall(function() box["Set" .. n](box, v) end) end
+        end
+    end
+    return box
+end
+
+-- a new menu button styled like `model` (a WBP_MainButton_C of the game)
+function newMenuButton(owner, model, label)
+    local cls = safe(function() return StaticFindObject(MENU.btnPath) end)
+    local wbl = safe(function() return StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary") end)
+    -- the menu's own player (no object search), else the local controller
+    local pc = safe(function() return owner:GetOwningPlayer() end)
+    if not valid(pc) then pc = localController() end
+    if not valid(cls) or not valid(wbl) or not valid(pc) then return nil end
+    local b = safe(function() return wbl:Create(owner, cls, pc) end)
+    if not valid(b) then return nil end
+    if valid(model) then copyProps(model, b, BUTTON_LOOK) end
+    pcall(function() b["In Text"] = FText(label) end)
+    pcall(function() b:PreConstruct(false) end)   -- applies In Text / font size like the game's buttons
+    setText(readProp(b, "TxtMain"), label)
+    return b
+end
+
+-- the Escape menu that holds this main page (page -> its WidgetTree -> the menu)
+function menuOf(page)
+    local tree = safe(function() return page:GetOuter() end)
+    local m = valid(tree) and safe(function() return tree:GetOuter() end) or nil
+    if valid(m) and valid(readProp(m, "WanaCross_WidgetSwitcher")) then return m end
+    return nil
+end
+
+function pageKey(page) local e = entry(page) return e and e.path or nil end
+
+---------------------------------------------------------------------------
+-- The SKILLS button
+---------------------------------------------------------------------------
+function ensureButton(page)
+    local key = pageKey(page)
+    if not key then return end
+    local chall = readProp(page, "WBP_MainButtonChallenges")
+    detectLanguage(valid(chall) and textOf(readProp(chall, "TxtMain")) or nil)
+    local st = ST.pages[key]
+    if st and live(st.btn) then
+        setText(readProp(live(st.btn), "TxtMain"), L(TEXT.button))
+        return
+    end
+    -- places, read from the page (never assumed)
+    local gloss = readProp(page, "WBP_MainButtonGlossary")
+    if not valid(chall) or not valid(gloss) then logOnce("nobtn", "MENU: CHALLENGES / TUTORIALS buttons not found: no Skills button") return end
+    local modelBox = safe(function() return gloss:GetParent() end)
+    local vb = valid(modelBox) and safe(function() return modelBox:GetParent() end) or nil
+    if not valid(vb) or className(vb) ~= "VerticalBox" then
+        logOnce("novb", "MENU: button list not found (%s): no Skills button", valid(vb) and className(vb) or "none")
+        return
+    end
+    local row, guard = chall, 0
+    while valid(row) and guard < 6 do
+        local p = safe(function() return row:GetParent() end)
+        if valid(p) and addr(p) == addr(vb) then break end
+        row, guard = p, guard + 1
+    end
+    local idx = valid(row) and safe(function() return vb:GetChildIndex(row) end) or nil
+    if type(idx) ~= "number" or idx < 0 then logOnce("noidx", "MENU: CHALLENGES row not found in the list") return end
+
+    -- our row: SizeBox like TUTORIALS' > new button styled like CHALLENGES
+    local modelSlot = readSlot(modelBox)
+    local box = sizeBoxLike(modelBox, readProp(page, "WidgetTree"))
+    local btn = newMenuButton(page, chall, L(TEXT.button))
+    if not box or not btn then logOnce("nocreate", "MENU: could not create the Skills button") return end
+    box:AddChild(btn)
+
+    -- rows after CHALLENGES: out, ours in, them back (same order, same slot settings)
+    local tail = {}
+    local kids = children(vb)
+    for i = idx + 2, #kids do tail[#tail + 1] = { w = kids[i], slot = readSlot(kids[i]) } end
+    for _, t in ipairs(tail) do pcall(function() vb:RemoveChild(t.w) end) end
+    applySlot(safe(function() return vb:AddChild(box) end), modelSlot)
+    for _, t in ipairs(tail) do applySlot(safe(function() return vb:AddChild(t.w) end), t.slot) end
+
+    -- gamepad navigation (WanaCross), like the Board entries of AlliedDefense
+    local menu = menuOf(page)
+    if menu then pcall(function() menu:RegisterDynWidget(btn.WanaCross_Button) end) end
+
+    ST.ours[fullName(btn)] = { role = "open", page = key }
+    ST.pages[key] = { btn = entry(btn) }
+    log("MENU: Skills button added under Challenges (%d rows moved down)", #tail)
+end
+
+---------------------------------------------------------------------------
+-- The page
+---------------------------------------------------------------------------
+function buildPanel(page, menu, st)
+    local tree = readProp(menu, "WidgetTree")
+    local cp = readProp(menu, "WBP_PauseMenu_ChallengePage")
+    local src = valid(cp) and readProp(cp, "Border") or nil
+    local ov = safe(function() return menu.WanaCross_WidgetSwitcher:GetParent() end)
+    if not valid(tree) or not valid(ov) then logOnce("nopanel", "MENU: menu layout not found: no Skills page") return nil end
+
+    -- size of the CHALLENGES frame (canvas slot), else a default
+    local w, h = 1100, 760
+    local sz = valid(src) and safe(function() return src.Slot:GetSize() end) or nil
+    if sz and type(sz.X) == "number" and sz.X > 100 and sz.Y > 100 then w, h = sz.X, sz.Y end
+
+    local root = construct("SizeBox", tree)
+    local frame = construct("Border", tree)
+    local col = construct("VerticalBox", tree)
+    if not root or not frame or not col then return nil end
+    pcall(function() root:SetWidthOverride(w) end)
+    pcall(function() root:SetHeightOverride(h) end)
+    if valid(src) then copyProps(src, frame, BORDER_LOOK) end
+    root:AddChild(frame)
+    frame:AddChild(col)
+
+    -- title (+ its row's padding), separators (+ their padding), body, BACK
+    local titleSrc = valid(src) and findByName(src, "Title") or nil
+    local title = cloneText(titleSrc, tree)
+    local up = cloneImage(readProp(cp, "ImgSeparatorUp"), tree)
+    local body = cloneText(readProp(cp, "TxtReturnLobbyCompleted"), tree)
+    local down = cloneImage(readProp(cp, "ImgSeparatorDown"), tree)
+    local chall = readProp(page, "WBP_MainButtonChallenges")
+    local back = newMenuButton(menu, chall, L(TEXT.back))
+
+    if title then
+        setText(title, L(TEXT.title))
+        local titleRow = valid(titleSrc) and safe(function() return titleSrc:GetParent() end) or nil
+        applySlot(col:AddChild(title), readSlot(titleRow))
+    end
+    if up then applySlot(col:AddChild(up), readSlot(readProp(cp, "ImgSeparatorUp"))) end
+    if body then
+        setText(body, L(TEXT.body))
+        pcall(function() body:SetAutoWrapText(true) end)
+        pcall(function() body:SetJustification(JUSTIFY_CENTER) end)
+        applySlot(col:AddChild(body), { pad = { Left = 40, Top = 40, Right = 40, Bottom = 40 },
+            size = { Value = 1.0, SizeRule = 1 }, h = ALIGN_CENTER, v = ALIGN_CENTER })   -- fills the middle
+    end
+    if down then applySlot(col:AddChild(down), readSlot(readProp(cp, "ImgSeparatorDown"))) end
+    if back then
+        applySlot(col:AddChild(back), { pad = { Left = 0, Top = 12, Right = 0, Bottom = 12 }, h = ALIGN_CENTER })
+        pcall(function() menu:RegisterDynWidget(back.WanaCross_Button) end)
+        ST.ours[fullName(back)] = { role = "back", page = pageKey(page) }
+    end
+
+    local slot = safe(function() return ov:AddChild(root) end)
+    if slot then
+        pcall(function() slot:SetHorizontalAlignment(ALIGN_CENTER) end)
+        pcall(function() slot:SetVerticalAlignment(ALIGN_CENTER) end)
+    end
+    root:SetVisibility(VIS_COLLAPSED)
+    st.panel, st.back = entry(root), back and entry(back) or nil
+    st.title, st.body = title and entry(title) or nil, body and entry(body) or nil
+    log("MENU: Skills page built (%.0f x %.0f, look copied from the Challenges page%s)", w, h,
+        valid(src) and "" or " - NOT FOUND, plain look")
+    return root
+end
+
+function openPanel(page)
+    local key = pageKey(page)
+    local st = key and ST.pages[key]
+    local menu = menuOf(page)
+    if not st or not menu then return end
+    local panel = live(st.panel)
+    if not panel then panel = buildPanel(page, menu, st) end
+    if not panel then return end
+    setText(live(st.title), L(TEXT.title))
+    setText(live(st.body), L(TEXT.body))
+    local back = live(st.back)
+    if back then setText(readProp(back, "TxtMain"), L(TEXT.back)) end
+    local sw = menu.WanaCross_WidgetSwitcher
+    local v = safe(function() return sw:GetVisibility() end)
+    if type(v) == "number" and v ~= VIS_COLLAPSED then st.swVis = v end
+    sw:SetVisibility(VIS_COLLAPSED)
+    panel:SetVisibility(VIS_SELF_HIT_INVISIBLE)
+    st.open = true
+    if back then pcall(function() back.WanaCross_Button:SetFocus() end) end
+    log("MENU: Skills page opened")
+end
+
+function closePanel(page, why)
+    local key = pageKey(page)
+    local st = key and ST.pages[key]
+    if not st or not st.open then return end
+    st.open = false
+    local panel = live(st.panel)
+    if panel then panel:SetVisibility(VIS_COLLAPSED) end
+    local menu = menuOf(page)
+    if menu then pcall(function() menu.WanaCross_WidgetSwitcher:SetVisibility(st.swVis or VIS_SELF_HIT_INVISIBLE) end) end
+    log("MENU: Skills page closed (%s)", why)
+    if why == "back" then pcall(function() page:GiveBackFocusButtonMenuPause() end) end
+end
+
+---------------------------------------------------------------------------
+-- Hooks (the only entry points: nothing runs while the menu is closed)
+---------------------------------------------------------------------------
+function onPageEvent(ctx, closeIt)
+    local e = entry(safe(function() return ctx:get() end))
+    if not e then return end
+    ExecuteInGameThread(function()
+        local page = live(e)
+        if not page then return end
+        timed("menu", function()
+            ensureButton(page)
+            if closeIt then closePanel(page, "menu reopened") end
+        end)
+    end)
+end
+
+function onButtonClick(ctx)
+    local b = safe(function() return ctx:get() end)
+    local o = ST.ours[fullName(b) or ""]
+    if not o then return end   -- one of the game's own buttons
+    ExecuteInGameThread(function()
+        local page = safe(function() return StaticFindObject(o.page) end)
+        if not valid(page) then return end
+        timed(o.role == "open" and "open page" or "close page", function()
+            if o.role == "open" then openPanel(page) else closePanel(page, "back") end
+        end)
+    end)
+end
+
+function tryHooks()
+    local pageCls = safe(function() return StaticFindObject(MENU.pagePath) end)
+    if valid(pageCls) then
+        if not ST.hooks.open then
+            local ok, err = pcall(RegisterHook, MENU.pagePath .. ":" .. MENU.openEvent, function(ctx) onPageEvent(ctx, true) end)
+            ST.hooks.open = ok
+            if not ok then logOnce("hko", "MENU: hook %s failed: %s", MENU.openEvent, tostring(err)) end
+        end
+        if not ST.hooks.refresh then
+            local ok, err = pcall(RegisterHook, MENU.pagePath .. ":" .. MENU.refreshEvent, function(ctx) onPageEvent(ctx, false) end)
+            ST.hooks.refresh = ok
+            if not ok then logOnce("hkr", "MENU: hook %s failed: %s", MENU.refreshEvent, tostring(err)) end
+        end
+    end
+    if not ST.hooks.click and valid(safe(function() return StaticFindObject(MENU.btnPath) end)) then
+        local ok, err = pcall(RegisterHook, MENU.btnPath .. ":" .. MENU.btnClick, onButtonClick)
+        ST.hooks.click = ok
+        if not ok then logOnce("hkc", "MENU: click hook failed: %s", tostring(err)) end
+    end
+    if ST.hooks.open and ST.hooks.click and not ST.hooksDone then
+        ST.hooksDone = true
+        log("MENU: hooks in (menu opening%s, button clicks)", ST.hooks.refresh and " x2" or "")
+    end
+end
+
+log("SkillTree v%s loaded. Log: %s", VERSION, LOG_PATH)
+LoopAsync(cfg.hookRetrySeconds * 1000, function()
+    if ST.hooksDone then return true end   -- hooks in: the loop stops for good
+    ExecuteInGameThread(function()
+        local ok, err = pcall(tryHooks)
+        if not ok then logErr("hooks", err) end
+    end)
+    return false
+end)
