@@ -1,4 +1,4 @@
--- SkillTreeDiag v0.1 - UE4SS (Lua) diagnostic for Species: Unknown
+-- SkillTreeDiag v0.2 - UE4SS (Lua) diagnostic for Species: Unknown
 -- Author: Remilulz_91
 --
 -- Prepares the SkillTree mod (a skill tree opened from the Escape menu, next to CHALLENGES):
@@ -16,9 +16,18 @@
 --   - every key and every loop tick runs inside ExecuteInGameThread;
 --   - hooks OFF really unregisters them: turn them OFF before leaving a mission.
 --
+-- v0.2 (after the first log):
+--   - widget tree depth 12 -> 30: the pause menu buttons sat at depth 13 and were cut;
+--   - nested user widgets of interest (main page, challenges page, WBP_MainButton) dumped too;
+--   - monitor every 2 s instead of 500 ms (the game keeps ~4 000 widgets alive), tick timed;
+--   - game hooks installed before the menu ones, settings / glossary / debug pages not spied
+--     (in v0.1 they filled the 120 hooks and the mission-end functions were never spied);
+--   - mission end functions spied (FinishGame, SetEndState, SetUpEndData, PreTravelToLobby...);
+--   - player weapons dumped; replication flags tried through GetPropertyFlags too.
+--
 -- READ-ONLY: no property written, no function blocked, no widget created.
 
-local VERSION = "0.1.0"
+local VERSION = "0.2.0"
 local MOD = "SkillTreeDiag"
 
 ---------------------------------------------------------------------------
@@ -32,10 +41,14 @@ default("gameInstanceClass", "BP_MyGameInstance_C")
 default("modifier", "ALT")
 default("keys", { summary = "F2", marker = "F3", ui = "F5", stats = "F6", monitor = "F7", hooks = "F8" })
 default("uiClassPatterns", { "pause", "menu", "escape", "challenge", "quest", "option" })
-default("treeMaxDepth", 12)
-default("treeMaxLines", 600)
+default("treeMaxDepth", 30)
+default("treeMaxLines", 2000)
+default("classDumpPatterns", { "pausemenu_mainpage", "pausemenu_challengepage", "mainbutton" })
+default("slowTickMs", 30)
+default("weaponProps", { "Weapon", "WeaponHolster", "OldWeapon" })
+default("uiHookClassExclude", { "settings", "glossary", "debug" })
 default("dumpWidgetClass", true)
-default("monitorIntervalMs", 500)
+default("monitorIntervalMs", 2000)
 default("autoDumpOnScreen", true)
 default("logNewClasses", true)
 default("highlightPatterns", { "health", "stamina", "speed", "damage", "revive" })
@@ -44,7 +57,7 @@ default("tagReplicated", true)
 default("uiHookPatterns", { "bndevt", "click", "open", "close" })
 default("gameHookPatterns", { "end", "extract", "success", "complete" })
 default("hookExclude", { "^executeubergraph", "^receivetick$", "^userconstructionscript$", "tick" })
-default("maxHooks", 120)
+default("maxHooks", 150)
 default("logHookInstall", false)
 default("hookDedupSeconds", 2.0)
 
@@ -202,10 +215,24 @@ end
 local dumped = {}   -- class full name -> true (reset on every scan)
 
 local CPF_NET = 0x20   -- property is replicated
+local netApi = nil   -- "has", "get" or false (unavailable), found on the first property
 local function netTag(p)
-    if not cfg.tagReplicated then return "" end
-    local r = safe(function() return p:HasAnyPropertyFlags(CPF_NET) end)
-    if r == true then return " [NET]" end
+    if not cfg.tagReplicated or netApi == false then return "" end
+    if netApi == nil or netApi == "has" then
+        local r = safe(function() return p:HasAnyPropertyFlags(CPF_NET) end)
+        if type(r) == "boolean" then netApi = "has" return r and " [NET]" or "" end
+    end
+    if netApi == nil or netApi == "get" then
+        local f = safe(function() return p:GetPropertyFlags() end)
+        if type(f) == "number" then
+            netApi = "get"
+            return (math.floor(f / CPF_NET) % 2 == 1) and " [NET]" or ""
+        end
+    end
+    if netApi == nil then
+        netApi = false
+        log("NOTE: replication flags unavailable in this UE4SS build (use the OnRep_ functions instead)")
+    end
     return ""
 end
 
@@ -338,27 +365,46 @@ local function dumpTree(wd, depth, state)
     if chainHas(wd, "Button") then tags = tags .. " [BUTTON]" end
     if chainHas(wd, "UserWidget") and depth > 0 then tags = tags .. " [USERWIDGET]" end
     local t = wtext(wd, cname)
-    log("    %s%s <%s> %s%s%s", string.rep("  ", depth), shortName(wd), cname, wvis(wd), tags,
+    local idx = state.idx and ("#" .. state.idx .. " ") or ""
+    log("    %s%s%s <%s> %s%s%s", string.rep("  ", depth), idx, shortName(wd), cname, wvis(wd), tags,
         t and (' "' .. t .. '"') or "")
     state.lines = state.lines + 1
-    for _, c in ipairs(wchildren(wd)) do dumpTree(c, depth + 1, state) end
+    -- v0.2: nested user widgets of interest -> their class is dumped after the tree
+    if depth > 0 and matchAny(cname, cfg.classDumpPatterns) and not state.queued[cname] then
+        state.queued[cname] = true
+        state.classes[#state.classes + 1] = wd
+    end
+    for i, c in ipairs(wchildren(wd)) do
+        state.idx = i - 1   -- index in the parent panel (the order a switcher / box uses)
+        dumpTree(c, depth + 1, state)
+    end
+    state.idx = nil
+end
+
+local function dumpBlueprintClasses(w)
+    for _, l in ipairs(classChain(w)) do
+        if STOP[l.name] then break end
+        if isBp(l.name) then
+            local key = fullName(l.cls)
+            if not dumped[key] then
+                dumped[key] = true
+                dumpClassLevel(l.cls, w, l.name)
+            end
+        end
+    end
 end
 
 local function dumpWidget(w, label)
     log("  %s %s <%s> on screen=%s visibility=%s", label, shortName(w), className(w),
         tostring(onScreen(w)), wvis(w))
     log("    path: %s", objPath(w))
-    dumpTree(w, 0, { lines = 0 })
+    local state = { lines = 0, classes = {}, queued = {} }
+    dumpTree(w, 0, state)
     if cfg.dumpWidgetClass then
-        for _, l in ipairs(classChain(w)) do
-            if STOP[l.name] then break end
-            if isBp(l.name) then
-                local key = fullName(l.cls)
-                if not dumped[key] then
-                    dumped[key] = true
-                    dumpClassLevel(l.cls, w, l.name)
-                end
-            end
+        dumpBlueprintClasses(w)
+        for _, nested in ipairs(state.classes) do
+            log("  -- nested %s <%s>", shortName(nested), className(nested))
+            dumpBlueprintClasses(nested)
         end
     end
 end
@@ -412,6 +458,15 @@ local function scanStats()
             for _, n in ipairs(cfg.movementProps) do parts[#parts + 1] = n .. "=" .. fmtValue(readProp(mv, n)) end
             log("    movement <%s>: %s", className(mv), table.concat(parts, " | "))
         end
+        -- v0.2: weapons (damage values)
+        local seenW = {}
+        for _, wp in ipairs(cfg.weaponProps) do
+            local wo = readProp(p, wp)
+            if valid(wo) and not seenW[objKey(wo)] then
+                seenW[objKey(wo)] = true
+                dumpObject(wo, "  WEAPON (" .. wp .. ")")
+            end
+        end
         local ps = readProp(p, "PlayerState")
         if valid(ps) and not seenStates[objKey(ps)] then
             seenStates[objKey(ps)] = true
@@ -445,6 +500,7 @@ local classesSeen, classOrder = {}, {}
 local autoDumped = {}
 
 local function monitorTick()
+    local t0 = os.clock()
     monitor.ticks = monitor.ticks + 1
     local now = {}
     for _, w in ipairs(allWidgets()) do
@@ -472,6 +528,8 @@ local function monitorTick()
         if not now[k] then log("SCREEN OUT  %s <%s>", v.name, v.cls) end
     end
     monitor.shown = now
+    local dt = (os.clock() - t0) * 1000
+    if dt > cfg.slowTickMs then log("SLOW monitor tick: %.0f ms", dt) end
 end
 
 local function toggleMonitor()
@@ -580,17 +638,21 @@ end
 
 local function registerHooks()
     hookedClasses = {}
-    -- menu-like widgets first (pause menu, challenges page...): button clicks
-    for _, w in ipairs(allWidgets()) do
-        if matchAny(className(w), cfg.uiClassPatterns) then hookBlueprintFunctions(w, cfg.uiHookPatterns) end
-    end
-    -- mission flow and stats
-    hookBlueprintFunctions(findFirst("GameModeBase"), cfg.gameHookPatterns)
+    -- v0.2: mission flow and stats FIRST (in v0.1 the menus used up every hook)
     hookBlueprintFunctions(findFirst("GameStateBase"), cfg.gameHookPatterns)
+    hookBlueprintFunctions(findFirst("GameModeBase"), cfg.gameHookPatterns)
     for _, c in ipairs(findAll("PlayerController")) do hookBlueprintFunctions(c, cfg.gameHookPatterns) end
     for _, p in ipairs(findAll(cfg.playerBaseClass)) do hookBlueprintFunctions(p, cfg.gameHookPatterns) end
     hookBlueprintFunctions(findFirst(cfg.gameInstanceClass), cfg.gameHookPatterns)
-    log("HOOKS installed: %d (max %d)", #hooks.list, cfg.maxHooks)
+    local nGame = #hooks.list
+    -- then the menu-like widgets (pause menu, challenges page...): button clicks
+    for _, w in ipairs(allWidgets()) do
+        local cn = className(w)
+        if matchAny(cn, cfg.uiClassPatterns) and not matchAny(cn, cfg.uiHookClassExclude) then
+            hookBlueprintFunctions(w, cfg.uiHookPatterns)
+        end
+    end
+    log("HOOKS installed: %d (game %d, menus %d, max %d)", #hooks.list, nGame, #hooks.list - nGame, cfg.maxHooks)
 end
 
 local function unregisterHooks()

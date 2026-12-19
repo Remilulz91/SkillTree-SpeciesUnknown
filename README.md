@@ -10,7 +10,7 @@ next to **CHALLENGES**. Third mod of the series, after
 
 ## Status
 
-**In development — no release yet.** Current step: diagnostic (`mods/SkillTreeDiag`, read-only).
+**In development — no release yet.** Current step: diagnostic v0.2 (`mods/SkillTreeDiag`, read-only).
 
 ## Design goals
 

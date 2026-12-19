@@ -1,4 +1,4 @@
--- SkillTreeDiag - configuration (v0.1)
+-- SkillTreeDiag - configuration (v0.2)
 -- READ-ONLY diagnostic: nothing in the game is modified.
 --
 -- Goal: find what the SkillTree mod needs before writing it:
@@ -29,12 +29,17 @@ return {
     -- even when not on screen, auto-dumped by the monitor, spied by the hooks.
     uiClassPatterns = { "pause", "menu", "escape", "esc", "ingame", "challenge", "defi", "quest",
                         "mission", "option", "setting", "achievement", "objective", "skill", "perk" },
-    treeMaxDepth   = 12,   -- widget tree depth (nested user widgets included)
-    treeMaxLines   = 600,  -- per dumped widget
+    treeMaxDepth   = 30,   -- widget tree depth (v0.1: 12 cut the pause menu buttons at depth 13)
+    treeMaxLines   = 2000, -- per dumped widget
+    -- v0.2: nested user widgets whose class matches are dumped too (props + functions, once)
+    classDumpPatterns = { "pausemenu_mainpage", "pausemenu_challengepage", "mainbutton", "multipagewidget",
+                          "challengegradebutton", "sidequest" },
     dumpWidgetClass = true, -- UI scan / monitor: also dump the Blueprint class (props + functions)
 
     -- Monitor -----------------------------------------------------------
-    monitorIntervalMs = 500,
+    -- v0.1 went through the 4 000 widgets of the game every 500 ms: now every 2 s, timed
+    monitorIntervalMs = 2000,
+    slowTickMs = 30,           -- log "SLOW monitor tick" above this duration
     autoDumpOnScreen  = true,  -- a widget that appears on screen is dumped (once per class)
     logNewClasses     = true,  -- first instance of every widget class (created, even off screen)
 
@@ -51,18 +56,25 @@ return {
     -- CharacterMovementComponent values logged for every player
     movementProps = { "MaxWalkSpeed", "MaxWalkSpeedCrouched", "MaxAcceleration", "JumpZVelocity",
                       "GravityScale", "MaxStepHeight", "AirControl" },
-    -- Try to tag replicated properties ([NET]) through the property flags (CPF_Net)
+    -- Try to tag replicated properties ([NET]) through the property flags (CPF_Net).
+    -- v0.1: no property tagged (flag API missing?); v0.2 also tries GetPropertyFlags.
     tagReplicated = true,
+    -- v0.2: player weapons dumped (damage values): these player properties hold weapons
+    weaponProps = { "Weapon", "WeaponHolster", "OldWeapon", "LastHandGunWeapon", "ToolActor" },
 
     -- Hooks -------------------------------------------------------------
+    -- v0.2: menu-like classes NOT spied (the settings page alone filled the 120 hooks in v0.1)
+    uiHookClassExclude = { "settings", "glossary", "debug", "padcontrols", "sideques", "lastplayers" },
     -- Menu-like widget functions spied (button clicks are "BndEvt__..." functions)
     uiHookPatterns = { "bndevt", "click", "press", "open", "close", "show", "hide", "select",
-                       "back", "resume", "quit", "challenge", "menu", "toggle" },
+                       "back", "resume", "quit", "challenge", "menu", "toggle", "switch", "page" },
     -- Game mode / state / controller / player functions spied (mission flow + stats)
     gameHookPatterns = {
         "end", "extract", "success", "complete", "win", "fail", "reward", "result", "mission",
         "score", "xp", "exp", "level", "challenge", "dead", "death", "die", "revive", "respawn",
         "damage", "heal", "credit", "money", "travel", "lobby", "return",
+        -- v0.2: mission end seen in the game state (FinishGame, SetEndState, SetUpEndData...)
+        "finish", "endstate", "enddata", "endscore", "pretravel", "grade", "promot",
     },
     -- Never hooked: per-frame / very frequent functions
     hookExclude = {
@@ -70,7 +82,7 @@ return {
         "^construct$", "dispatch__delegatesignature$", "^get", "^bpi_footsteps", "sound$",
         "^onmouse", "^ondrag", "^onpaint", "^onfocus", "^onkey", "anim",
     },
-    maxHooks = 120,
+    maxHooks = 150,    -- v0.2: game hooks installed first, menu hooks after
     logHookInstall = false,   -- true: one "HOOK +" line per installed hook
     hookDedupSeconds = 2.0,   -- an identical call is shown again only after this delay
 }
