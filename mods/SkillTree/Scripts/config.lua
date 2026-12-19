@@ -8,6 +8,9 @@ return {
     -- button), "en" or "fr"
     language = "auto",
 
+    -- Gamepad: register our buttons with the menu's navigation (v0.1.1, first attempt)
+    gamepadNav = true,
+
     -- Logs (SkillTree.log next to the mod). debugLogs: details + timings ("PERF" lines)
     debugLogs = false,
 }

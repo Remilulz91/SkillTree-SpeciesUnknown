@@ -1,4 +1,4 @@
--- SkillTree v0.1.0 - Species: Unknown (UE4SS Lua)
+-- SkillTree v0.1.1 - Species: Unknown (UE4SS Lua)
 -- Author: Remilulz_91
 --
 -- A crew skill tree opened from a new SKILLS button in the Escape menu, under CHALLENGES.
@@ -16,7 +16,7 @@
 -- The code is split into several files, loaded in this order into one shared environment
 -- (same layout as AlliedDefense): a name set at the top of a file is visible to the files
 -- loaded after it, and nothing leaks into other mods.
-local VERSION = "0.1.0"
+local VERSION = "0.1.1"
 local MOD = "SkillTree"
 
 local FILES = { "core", "menu" }

@@ -12,6 +12,7 @@ default("enabled", true)
 default("language", "auto")
 default("debugLogs", false)
 default("hookRetrySeconds", 3)
+default("gamepadNav", true)
 
 ---------------------------------------------------------------------------
 -- Logging (SkillTree.log next to the mod, rewritten at every launch)

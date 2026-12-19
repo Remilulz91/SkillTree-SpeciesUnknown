@@ -1,4 +1,4 @@
--- SkillTreeDiag v0.2 - UE4SS (Lua) diagnostic for Species: Unknown
+-- SkillTreeDiag v0.3 - UE4SS (Lua) diagnostic for Species: Unknown
 -- Author: Remilulz_91
 --
 -- Prepares the SkillTree mod (a skill tree opened from the Escape menu, next to CHALLENGES):
@@ -24,10 +24,15 @@
 --     (in v0.1 they filled the 120 hooks and the mission-end functions were never spied);
 --   - mission end functions spied (FinishGame, SetEndState, SetUpEndData, PreTravelToLobby...);
 --   - player weapons dumped; replication flags tried through GetPropertyFlags too.
+-- v0.3 (SkillTree v0.1: our buttons are skipped by the gamepad):
+--   - Alt+F9: navigation dump of the open Escape menu: registeredDynWidgets, the WanaCross
+--     interaction component (class + arrays listed), the WanaCross_Button class (native level
+--     too) and, side by side, every value of the CHALLENGES button and of our SKILLS button;
+--   - Alt+F8 now spies the gamepad navigation (game hooks off: hookGame = false).
 --
 -- READ-ONLY: no property written, no function blocked, no widget created.
 
-local VERSION = "0.2.0"
+local VERSION = "0.3.0"
 local MOD = "SkillTreeDiag"
 
 ---------------------------------------------------------------------------
@@ -39,7 +44,10 @@ local function default(k, v) if cfg[k] == nil then cfg[k] = v end end
 default("playerBaseClass", "BP_ParentCharacter_C")
 default("gameInstanceClass", "BP_MyGameInstance_C")
 default("modifier", "ALT")
-default("keys", { summary = "F2", marker = "F3", ui = "F5", stats = "F6", monitor = "F7", hooks = "F8" })
+default("keys", { summary = "F2", marker = "F3", ui = "F5", stats = "F6", monitor = "F7", hooks = "F8", nav = "F9" })
+default("hookGame", false)
+default("navHookPatterns", { "nav", "focus", "hover", "select", "button", "register", "setup" })
+default("navHookExclude", { "tick", "^executeubergraph" })
 default("uiClassPatterns", { "pause", "menu", "escape", "challenge", "quest", "option" })
 default("treeMaxDepth", 30)
 default("treeMaxLines", 2000)
@@ -638,6 +646,23 @@ end
 
 local function registerHooks()
     hookedClasses = {}
+    -- v0.3: gamepad navigation of the open Escape menu first
+    local menu = openMenu()
+    if menu then
+        local saved = cfg.hookExclude
+        cfg.hookExclude = cfg.navHookExclude
+        hookBlueprintFunctions(readProp(menu, "widgetInteractor"), cfg.navHookPatterns)
+        hookBlueprintFunctions(menu, cfg.navHookPatterns)
+        hookBlueprintFunctions(readProp(menu, "WBP_PauseMenu_MainPage"), cfg.navHookPatterns)
+        cfg.hookExclude = saved
+    else
+        log("HOOKS: no Escape menu on screen - open it first for the navigation hooks")
+    end
+    local nNav = #hooks.list
+    if not cfg.hookGame then
+        log("HOOKS installed: %d (navigation; game hooks off)", nNav)
+        return
+    end
     -- v0.2: mission flow and stats FIRST (in v0.1 the menus used up every hook)
     hookBlueprintFunctions(findFirst("GameStateBase"), cfg.gameHookPatterns)
     hookBlueprintFunctions(findFirst("GameModeBase"), cfg.gameHookPatterns)
@@ -675,6 +700,104 @@ local function toggleHooks()
         unregisterHooks()
         log("HOOKS: OFF")
     end
+end
+
+---------------------------------------------------------------------------
+-- Alt+F9 - gamepad navigation dump (v0.3)
+---------------------------------------------------------------------------
+function openMenu()
+    for _, m in ipairs(findAll("WBP_MainPauseMenuUserWidget_C")) do
+        if onScreen(m) then return m end
+    end
+    return nil
+end
+
+-- object arrays listed element by element
+local function listArray(label, arr)
+    local names = {}
+    safe(function()
+        arr:ForEach(function(i, e)
+            if #names < 60 then
+                local v = safe(function() return e:get() end)
+                names[#names + 1] = fmtValue(v)
+            end
+        end)
+    end)
+    log("    %s (%d): %s", label, #names, #names > 0 and table.concat(names, " | ") or "-")
+end
+
+local function dumpArrays(obj, label)
+    for _, l in ipairs(classChain(obj)) do
+        if STOP[l.name] then break end
+        for _, p in ipairs(propList(l.cls)) do
+            if p.type == "ArrayProperty" or p.type == "MapProperty" or p.type == "SetProperty" then
+                local v = readProp(obj, p.name)
+                if v ~= nil then listArray(label .. "." .. p.name, v) end
+            end
+        end
+    end
+end
+
+-- every property of the first (most derived) class level, for two objects side by side
+local function compare(a, b, la, lb)
+    local cls = classOf(a)
+    if not valid(cls) then return end
+    log("  -- %s vs %s (%s)", la, lb, shortName(cls))
+    local seen = 0
+    local c = cls
+    while valid(c) and seen < 4 do
+        local cn = shortName(c)
+        if cn == "Widget" or cn == "Visual" or cn == "Object" then break end
+        for _, p in ipairs(propList(c)) do
+            local va, vb = fmtValue(readProp(a, p.name)), valid(b) and fmtValue(readProp(b, p.name)) or "-"
+            log("    %s %-32s %-20s %s | %s", va == vb and "  " or "!=", p.name, p.type, va, vb)
+        end
+        c = safe(function() return c:GetSuperStruct() end)
+        seen = seen + 1
+    end
+end
+
+local function navDump()
+    dumped = {}
+    local menu = openMenu()
+    log("================ NAV DUMP ================")
+    if not menu then log("No Escape menu on screen: open it (and the SKILLS page if you want it too) first") return end
+    log("menu %s", shortName(menu))
+    listArray("menu.registeredDynWidgets", readProp(menu, "registeredDynWidgets"))
+    local page = readProp(menu, "WBP_PauseMenu_MainPage")
+    local inter = readProp(menu, "widgetInteractor")
+    dumpObject(inter, "INTERACTOR")
+    if valid(inter) then dumpArrays(inter, "interactor") end
+    if valid(page) then dumpArrays(page, "mainpage") end
+    dumpArrays(menu, "menu")
+    -- the CHALLENGES button and ours (the button right under it in the list)
+    local chall = valid(page) and readProp(page, "WBP_MainButtonChallenges") or nil
+    local ours = nil
+    if valid(chall) then
+        local gloss = readProp(page, "WBP_MainButtonGlossary")
+        local vb = valid(gloss) and safe(function() return gloss:GetParent():GetParent() end) or nil
+        for _, row in ipairs(valid(vb) and wchildren(vb) or {}) do
+            for _, k in ipairs(wchildren(row)) do
+                local t = safe(function() return k.TxtMain:GetText():ToString() end)
+                if t == "Compétences" or t == "Skills" then ours = k end
+            end
+        end
+    end
+    log("CHALLENGES button: %s | SKILLS button: %s", fmtValue(chall), fmtValue(ours))
+    if valid(chall) then
+        compare(chall, ours, "CHALLENGES", "SKILLS")
+        compare(readProp(chall, "WanaCross_Button"), valid(ours) and readProp(ours, "WanaCross_Button") or nil,
+            "CHALLENGES.WanaCross_Button", "SKILLS.WanaCross_Button")
+        local wb = readProp(chall, "WanaCross_Button")
+        if valid(wb) then
+            local cls = classOf(wb)
+            if valid(cls) and not dumped[fullName(cls)] then
+                dumped[fullName(cls)] = true
+                dumpClassLevel(cls, wb, shortName(cls))
+            end
+        end
+    end
+    log("================ NAV DUMP END ================")
 end
 
 ---------------------------------------------------------------------------
@@ -719,13 +842,14 @@ end
 
 local prefix = cfg.modifier and (cfg.modifier .. "+") or ""
 log("%s v%s loaded (READ-ONLY). Log: %s", MOD, VERSION, LOG_PATH)
-log("Keys: %s%s UI scan | %s%s stats | %s%s monitor | %s%s hooks | %s%s marker | %s%s summary",
+log("Keys: %s%s UI scan | %s%s stats | %s%s monitor | %s%s hooks | %s%s nav | %s%s marker | %s%s summary",
     prefix, cfg.keys.ui, prefix, cfg.keys.stats, prefix, cfg.keys.monitor, prefix, cfg.keys.hooks,
-    prefix, cfg.keys.marker, prefix, cfg.keys.summary)
+    prefix, cfg.keys.nav, prefix, cfg.keys.marker, prefix, cfg.keys.summary)
 
 bind(cfg.keys.ui, scanUI, "UI scan")
 bind(cfg.keys.stats, scanStats, "stats scan")
 bind(cfg.keys.monitor, toggleMonitor, "monitor")
 bind(cfg.keys.hooks, toggleHooks, "hooks")
+bind(cfg.keys.nav, navDump, "nav dump")
 bind(cfg.keys.marker, marker, "marker")
 bind(cfg.keys.summary, summary, "summary")

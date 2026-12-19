@@ -1,5 +1,11 @@
 -- SkillTree / menu.lua - the SKILLS button in the Escape menu and the skill tree page (v0.1).
 --
+-- v0.1.1: in a mission the game builds a new Escape menu every time it opens: the entries of
+-- menus that are gone are dropped. Gamepad: first attempt (gamepadNav), our buttons registered
+-- with the menu's WanaCross system with the CHALLENGES button's blocks copied, and explicit
+-- Up / Down navigation between CHALLENGES, SKILLS and the next button; SkillTreeDiag v0.3
+-- (Alt+F9) reads how the game's own navigation works if this is not enough.
+--
 -- Game widgets used (names read by SkillTreeDiag v0.1 / v0.2):
 --   WBP_MainPauseMenuUserWidget_C  the Escape menu: WanaCross_WidgetSwitcher (its pages, inside
 --                                  Overlay_1), WBP_PauseMenu_ChallengePage, RegisterDynWidget
@@ -39,6 +45,8 @@ TEXT = {
 -- ESlateVisibility / alignment values
 VIS_VISIBLE, VIS_COLLAPSED, VIS_SELF_HIT_INVISIBLE = 0, 1, 4
 ALIGN_FILL, ALIGN_CENTER = 0, 2
+NAV_UP, NAV_DOWN = 2, 3   -- EUINavigation
+WANA_BLOCKS = { "upBlock", "downBlock", "leftBlock", "rightBlock" }
 JUSTIFY_CENTER = 1   -- ETextJustify::Center
 
 ST = {
@@ -203,9 +211,63 @@ function ensureButton(page)
     local menu = menuOf(page)
     if menu then pcall(function() menu:RegisterDynWidget(btn.WanaCross_Button) end) end
 
+    if cfg.gamepadNav then pcall(setupNavigation, menu, chall, btn, tail) end
+
+    prune()
     ST.ours[fullName(btn)] = { role = "open", page = key }
     ST.pages[key] = { btn = entry(btn) }
     log("MENU: Skills button added under Challenges (%d rows moved down)", #tail)
+    dlog("MENU: page %s", key)
+end
+
+-- v0.1.1: menus that are gone (a new one in every mission) leave nothing behind
+function prune()
+    local n = 0
+    for k, st in pairs(ST.pages) do
+        if not live(st.btn) then
+            ST.pages[k] = nil
+            n = n + 1
+            for name, o in pairs(ST.ours) do if o.page == k then ST.ours[name] = nil end end
+        end
+    end
+    if n > 0 then dlog("MENU: %d old menu(s) forgotten", n) end
+end
+
+-- first menu button found in a row (a SizeBox or a box holding a WBP_MainButton_C)
+function rowButton(row, depth)
+    depth = depth or 0
+    if not valid(row) or depth > 3 then return nil end
+    if className(row) == "WBP_MainButton_C" then return row end
+    for _, c in ipairs(children(row)) do
+        local b = rowButton(c, depth + 1)
+        if b then return b end
+    end
+    return nil
+end
+
+-- v0.1.1 gamepad: WanaCross blocks like CHALLENGES + explicit Up / Down links
+function setupNavigation(menu, chall, btn, tail)
+    local mine = readProp(btn, "WanaCross_Button")
+    local theirs = readProp(chall, "WanaCross_Button")
+    if not valid(mine) then return end
+    if valid(theirs) then copyProps(theirs, mine, WANA_BLOCKS) end
+    local below = nil
+    for _, t in ipairs(tail) do
+        if safe(function() return t.w:GetVisibility() end) ~= VIS_COLLAPSED then
+            below = rowButton(t.w)
+            if below then break end
+        end
+    end
+    local belowBtn = valid(below) and readProp(below, "WanaCross_Button") or nil
+    if valid(theirs) then
+        pcall(function() mine:SetNavigationRuleExplicit(NAV_UP, theirs) end)
+        pcall(function() theirs:SetNavigationRuleExplicit(NAV_DOWN, mine) end)
+    end
+    if valid(belowBtn) then
+        pcall(function() mine:SetNavigationRuleExplicit(NAV_DOWN, belowBtn) end)
+        pcall(function() belowBtn:SetNavigationRuleExplicit(NAV_UP, mine) end)
+    end
+    dlog("MENU: gamepad links Challenges <-> Skills <-> %s", valid(below) and textOf(readProp(below, "TxtMain")) or "none")
 end
 
 ---------------------------------------------------------------------------
@@ -259,6 +321,7 @@ function buildPanel(page, menu, st)
     if back then
         applySlot(col:AddChild(back), { pad = { Left = 0, Top = 12, Right = 0, Bottom = 12 }, h = ALIGN_CENTER })
         pcall(function() menu:RegisterDynWidget(back.WanaCross_Button) end)
+        if valid(chall) then copyProps(readProp(chall, "WanaCross_Button"), readProp(back, "WanaCross_Button"), WANA_BLOCKS) end
         ST.ours[fullName(back)] = { role = "back", page = pageKey(page) }
     end
 
