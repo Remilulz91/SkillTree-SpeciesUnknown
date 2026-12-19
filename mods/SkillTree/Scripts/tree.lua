@@ -18,9 +18,11 @@
 if not cfg.enabled then return end
 
 ROMAN = { "I", "II", "III", "IV" }
+-- v0.2.2: bigger, closer to the game's own pages
 TREE = {
-    nodeWidth = 236, nodeHeight = 52, nodeFont = 15,
-    columnGap = 10, groupGap = 24,
+    nodeWidth = 330, nodeHeight = 64, nodeFont = 20,
+    columnGap = 14, groupGap = 40,
+    fontPoints = 24, fontGroup = 30, fontBranch = 24, fontNote = 17, fontInfo = 21, infoHeight = 130,
     lockedOpacity = 0.4,
 }
 TEXT.points  = { "Points: %d / %d  -  %d to spend", "Points : %d / %d  -  %d à dépenser" }
@@ -75,7 +77,14 @@ function newNode(menu, chall, outer, label)
     pcall(function() box:SetWidthOverride(TREE.nodeWidth) end)
     pcall(function() box:SetHeightOverride(TREE.nodeHeight) end)
     pcall(function() b.FontSize = TREE.nodeFont end)
+    -- v0.2.2: no blocked direction. The button's own "Right Block" (copied from CHALLENGES) is
+    -- applied again to its WanaCross_Button on every (pre)construct: cleared on the button itself.
+    for _, n in ipairs({ "Up Block", "Down Block", "Left Block", "Right Block" }) do
+        pcall(function() b[n] = false end)
+    end
     pcall(function() b:PreConstruct(false) end)
+    local wb = readProp(b, "WanaCross_Button")
+    for _, n in ipairs(WANA_BLOCKS) do pcall(function() wb[n] = false end) end
     setText(readProp(b, "TxtMain"), label)
     box:AddChild(b)
     return box, b
@@ -95,7 +104,7 @@ function buildTree(menu, page, col, st)
     st.nodes, st.headers, st.widgets = {}, {}, {}
 
     -- points line
-    local pts = newText(txtSrc, tree, "", 18)
+    local pts = newText(txtSrc, tree, "", TREE.fontPoints)
     if pts then
         addTo(col, pts, { pad = { Left = 0, Top = 8, Right = 0, Bottom = 8 }, h = ALIGN_CENTER })
         st.pointsText = entry(pts)
@@ -108,7 +117,7 @@ function buildTree(menu, page, col, st)
         h = ALIGN_CENTER, v = 1 })
     local function group(gkey)
         local g = vbox(tree)
-        local label = newText(txtSrc, tree, L(GROUPS[gkey].name), 20)
+        local label = newText(txtSrc, tree, L(GROUPS[gkey].name), TREE.fontGroup)
         if label then
             addTo(g, label, { pad = { Left = 0, Top = 0, Right = 0, Bottom = 10 }, h = ALIGN_CENTER })
             st.headers[#st.headers + 1] = { w = entry(label), text = GROUPS[gkey].name }
@@ -124,7 +133,7 @@ function buildTree(menu, page, col, st)
     for _, b in ipairs(BRANCHES) do
         local cols = b.group == "host" and hostCols or crewCols
         local c = vbox(tree)
-        local head = newText(txtSrc, tree, L(b.name), 17)
+        local head = newText(txtSrc, tree, L(b.name), TREE.fontBranch)
         if head then
             addTo(c, head, { pad = { Left = 0, Top = 0, Right = 0, Bottom = 8 }, h = ALIGN_CENTER })
             st.headers[#st.headers + 1] = { w = entry(head), text = b.name }
@@ -145,7 +154,7 @@ function buildTree(menu, page, col, st)
     end
 
     -- host note under its column
-    local note = newText(txtSrc, tree, L(GROUPS.host.note), 13)
+    local note = newText(txtSrc, tree, L(GROUPS.host.note), TREE.fontNote)
     if note then
         pcall(function() note:SetAutoWrapText(true) end)
         pcall(function() note:SetJustification(JUSTIFY_CENTER) end)
@@ -170,13 +179,13 @@ function buildTree(menu, page, col, st)
     addTo(row, host, { pad = { Left = TREE.groupGap, Top = 0, Right = 0, Bottom = 0 }, v = 1 })
 
     -- info text: the selected skill
-    local info = newText(txtSrc, tree, L(TEXT.pick), 15)
+    local info = newText(txtSrc, tree, L(TEXT.pick), TREE.fontInfo)
     if info then
         pcall(function() info:SetAutoWrapText(true) end)
         pcall(function() info:SetJustification(JUSTIFY_CENTER) end)
         local ib = construct("SizeBox", tree)
         if ib then
-            pcall(function() ib:SetHeightOverride(96) end)
+            pcall(function() ib:SetHeightOverride(TREE.infoHeight) end)
             ib:AddChild(info)
             addTo(col, ib, { pad = { Left = 40, Top = 6, Right = 40, Bottom = 6 }, h = ALIGN_FILL })
         end

@@ -40,6 +40,11 @@
 -- Backspace seen by the menu's WanaCross interactor (InputAnyKeyPressed). If the indicators
 -- cannot be made, the BACK button of v0.1 comes back.
 --
+-- v0.2.2: the page fills the screen like the game's own pages (CHALLENGES, TUTORIALS): the
+-- overlay slot fills, with margins (pageMargins); title on the left like theirs. It fades and
+-- slides in when it opens (a short loop that stops itself), and the main page plays its own
+-- FadeIn animation when BACK brings it back.
+--
 -- Nothing is kept across frames: pages and our widgets are found again through their path.
 ---------------------------------------------------------------------------
 
@@ -164,6 +169,30 @@ function newMenuButton(owner, model, label)
     pcall(function() b:PreConstruct(false) end)   -- applies In Text / font size like the game's buttons
     setText(readProp(b, "TxtMain"), label)
     return b
+end
+
+-- v0.2.2: opening effect, like the game's pages: fade in + short slide up (~0.2 s).
+-- A short loop that ends by itself; the widget is found again on every step.
+function fadeIn(en)
+    local w = live(en)
+    if not w or not cfg.pageAnimation then return end
+    local steps, dy = 10, 24
+    pcall(function() w:SetRenderOpacity(0.0) end)
+    pcall(function() w:SetRenderTranslation({ X = 0.0, Y = dy }) end)
+    local i = 0
+    LoopAsync(18, function()
+        i = i + 1
+        local k = i
+        ExecuteInGameThread(function()
+            local x = live(en)
+            if not x then return end
+            local t = math.min(1.0, k / steps)
+            local e = 1 - (1 - t) * (1 - t)   -- ease out
+            pcall(function() x:SetRenderOpacity(e) end)
+            pcall(function() x:SetRenderTranslation({ X = 0.0, Y = dy * (1 - e) }) end)
+        end)
+        return i >= steps
+    end)
 end
 
 -- the Escape menu that holds this main page (page -> its WidgetTree -> the menu)
@@ -316,17 +345,10 @@ function buildPanel(page, menu, st)
     local ov = safe(function() return menu.WanaCross_WidgetSwitcher:GetParent() end)
     if not valid(tree) or not valid(ov) then logOnce("nopanel", "MENU: menu layout not found: no Skills page") return nil end
 
-    -- size of the CHALLENGES frame (canvas slot), else a default
-    local w, h = 1100, 760
-    local sz = valid(src) and safe(function() return src.Slot:GetSize() end) or nil
-    if sz and type(sz.X) == "number" and sz.X > 100 and sz.Y > 100 then w, h = sz.X, sz.Y end
-
     local root = construct("SizeBox", tree)
     local frame = construct("Border", tree)
     local col = construct("VerticalBox", tree)
     if not root or not frame or not col then return nil end
-    pcall(function() root:SetWidthOverride(w) end)
-    pcall(function() root:SetHeightOverride(h) end)
     if valid(src) then copyProps(src, frame, BORDER_LOOK) end
     root:AddChild(frame)
     frame:AddChild(col)
@@ -342,7 +364,9 @@ function buildPanel(page, menu, st)
     if title then
         setText(title, L(TEXT.title))
         local titleRow = valid(titleSrc) and safe(function() return titleSrc:GetParent() end) or nil
-        applySlot(col:AddChild(title), readSlot(titleRow))
+        local ts = readSlot(titleRow) or {}
+        ts.h = 1   -- left, like the game's page titles
+        applySlot(col:AddChild(title), ts)
     end
     if up then applySlot(col:AddChild(up), readSlot(readProp(cp, "ImgSeparatorUp"))) end
     -- v0.2: the tree in place of the waiting text (the text stays if the tree cannot be built)
@@ -369,16 +393,16 @@ function buildPanel(page, menu, st)
         ST.ours[fullName(back)] = { role = "back", page = pageKey(page) }
     end
 
-    local slot = safe(function() return ov:AddChild(root) end)
-    if slot then
-        pcall(function() slot:SetHorizontalAlignment(ALIGN_CENTER) end)
-        pcall(function() slot:SetVerticalAlignment(ALIGN_CENTER) end)
-    end
+    -- v0.2.2: full page with margins, like the game's pages
+    local m = cfg.pageMargins
+    applySlot(safe(function() return ov:AddChild(root) end),
+        { pad = { Left = m[1], Top = m[2], Right = m[3], Bottom = m[4] }, h = ALIGN_FILL, v = ALIGN_FILL })
     root:SetVisibility(VIS_COLLAPSED)
     st.panel = entry(root)
     if back then st.back = entry(back) end
     st.title, st.body = title and entry(title) or nil, body and entry(body) or nil
-    log("MENU: Skills page built (%.0f x %.0f, look copied from the Challenges page%s)", w, h,
+    log("MENU: Skills page built (full page, margins %d/%d/%d/%d, look copied from the Challenges page%s)",
+        m[1], m[2], m[3], m[4],
         valid(src) and "" or " - NOT FOUND, plain look")
     return root
 end
@@ -402,6 +426,7 @@ function openPanel(page)
     sw:SetVisibility(VIS_COLLAPSED)
     panel:SetVisibility(VIS_SELF_HIT_INVISIBLE)
     st.open = true
+    fadeIn(st.panel)
     if cfg.gamepadNav then
         local list = { back and readProp(back, "WanaCross_Button") or nil }
         for _, en in ipairs(st.indicators or {}) do
@@ -437,7 +462,11 @@ function closePanel(page, why)
     if menu then pcall(function() menu.WanaCross_WidgetSwitcher:SetVisibility(st.swVis or VIS_SELF_HIT_INVISIBLE) end) end
     if menu and cfg.gamepadNav then wanaRegister(menu, {}, "back on the menu") end
     log("MENU: Skills page closed (%s)", why)
-    if why == "back" then pcall(function() page:GiveBackFocusButtonMenuPause() end) end
+    if why ~= "menu reopened" then
+        pcall(function() page:GiveBackFocusButtonMenuPause() end)
+        -- the main page comes back with its own animation (WBP_ContentPageWidget_C.FadeIn)
+        pcall(function() page:PlayAnimation(page.FadeIn, 0.0, 1, 0, 1.0, false) end)
+    end
 end
 
 ---------------------------------------------------------------------------

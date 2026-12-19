@@ -73,6 +73,10 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.2.2** — the Skills page fills the screen like the game's own pages (margins `pageMargins`,
+  title on the left, bigger skills and texts), fades and slides in when it opens, and the main page
+  plays its own animation when it comes back. Gamepad: the columns can really be crossed now (the
+  menu button's own "Right Block" was applied again on every construct: cleared on the button).
 - **0.2.1** — gamepad: the skills no longer copy the menu buttons' blocked "right" direction, so
   the columns can be crossed. Like the Challenges page, no Back button any more but the game's
   footer indicators (B BACK / A SELECT on a gamepad, keys on a keyboard, clickable); gamepad B
