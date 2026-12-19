@@ -58,6 +58,10 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.1.2** — gamepad: the menu's navigation (WanaCross) keeps its own button list and its own
+  neighbours and ignores the engine's navigation. Our buttons are now registered with it
+  (SetupWidget + NotifyUIChanged on the menu's interaction component), linked as WanaCross
+  neighbours (Challenges ↔ Skills ↔ next button), and Back gets the focus when the page opens.
 - **0.1.1** — in a mission the game builds a new Escape menu every time it opens: the mod now
   forgets the menus that are gone. Gamepad, first attempt: our buttons copy the Challenges
   button's navigation blocks and get explicit Up / Down links (Challenges ↔ Skills ↔ next button).

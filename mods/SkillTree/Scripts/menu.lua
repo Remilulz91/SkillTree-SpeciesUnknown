@@ -6,6 +6,14 @@
 -- Up / Down navigation between CHALLENGES, SKILLS and the next button; SkillTreeDiag v0.3
 -- (Alt+F9) reads how the game's own navigation works if this is not enough.
 --
+-- v0.1.2 (SkillTreeDiag v0.3): WanaCross ignores the engine's navigation (ignoreNativeWidgets):
+-- the menu's interaction component (menu.widgetInteractor) keeps its own list of buttons
+-- (_wanaButtons, built when the menu opens) and scores them by direction; each WanaCross_Button
+-- also has its own explicit neighbours (upNeighbor / downNeighbor). Our buttons were in
+-- neither. Now: SetupWidget + NotifyUIChanged on the interactor after adding a button (the list
+-- size is logged before / after), explicit WanaCross neighbours Challenges <-> Skills <-> next
+-- button, and ForceFocus on BACK when the page opens.
+--
 -- Game widgets used (names read by SkillTreeDiag v0.1 / v0.2):
 --   WBP_MainPauseMenuUserWidget_C  the Escape menu: WanaCross_WidgetSwitcher (its pages, inside
 --                                  Overlay_1), WBP_PauseMenu_ChallengePage, RegisterDynWidget
@@ -216,7 +224,8 @@ function ensureButton(page)
     prune()
     ST.ours[fullName(btn)] = { role = "open", page = key }
     ST.pages[key] = { btn = entry(btn) }
-    log("MENU: Skills button added under Challenges (%d rows moved down)", #tail)
+    log("MENU: Skills button added under Challenges (%d rows moved down) in %s", #tail,
+        shortName(menu or page))
     dlog("MENU: page %s", key)
 end
 
@@ -245,7 +254,26 @@ function rowButton(row, depth)
     return nil
 end
 
+-- v0.1.2: register widgets with the menu's WanaCross interaction component
+function wanaCount(inter)
+    local arr = readProp(inter, "_wanaButtons")
+    return arr and safe(function() return arr:GetArrayNum() end) or -1
+end
+
+function wanaRegister(menu, widgets, why)
+    local inter = readProp(menu, "widgetInteractor")
+    if not valid(inter) then logOnce("nointer", "MENU: no WanaCross interactor on the menu: gamepad not wired") return end
+    local before = wanaCount(inter)
+    for _, w in ipairs(widgets) do
+        if valid(w) then pcall(function() inter:SetupWidget(w) end) end
+    end
+    pcall(function() inter:NotifyUIChanged() end)
+    local after = wanaCount(inter)
+    log("MENU: gamepad list %s: %d -> %d buttons", why, before, after)
+end
+
 -- v0.1.1 gamepad: WanaCross blocks like CHALLENGES + explicit Up / Down links
+-- v0.1.2: the links are WanaCross' own neighbours (the engine's navigation is ignored)
 function setupNavigation(menu, chall, btn, tail)
     local mine = readProp(btn, "WanaCross_Button")
     local theirs = readProp(chall, "WanaCross_Button")
@@ -260,13 +288,14 @@ function setupNavigation(menu, chall, btn, tail)
     end
     local belowBtn = valid(below) and readProp(below, "WanaCross_Button") or nil
     if valid(theirs) then
-        pcall(function() mine:SetNavigationRuleExplicit(NAV_UP, theirs) end)
-        pcall(function() theirs:SetNavigationRuleExplicit(NAV_DOWN, mine) end)
+        pcall(function() mine.upNeighbor = theirs end)
+        pcall(function() theirs.downNeighbor = mine end)
     end
     if valid(belowBtn) then
-        pcall(function() mine:SetNavigationRuleExplicit(NAV_DOWN, belowBtn) end)
-        pcall(function() belowBtn:SetNavigationRuleExplicit(NAV_UP, mine) end)
+        pcall(function() mine.downNeighbor = belowBtn end)
+        pcall(function() belowBtn.upNeighbor = mine end)
     end
+    wanaRegister(menu, { mine }, "after the Skills button")
     dlog("MENU: gamepad links Challenges <-> Skills <-> %s", valid(below) and textOf(readProp(below, "TxtMain")) or "none")
 end
 
@@ -356,7 +385,11 @@ function openPanel(page)
     sw:SetVisibility(VIS_COLLAPSED)
     panel:SetVisibility(VIS_SELF_HIT_INVISIBLE)
     st.open = true
-    if back then pcall(function() back.WanaCross_Button:SetFocus() end) end
+    if back and cfg.gamepadNav then
+        wanaRegister(menu, { readProp(back, "WanaCross_Button") }, "on the Skills page")
+        local inter = readProp(menu, "widgetInteractor")
+        pcall(function() inter:ForceFocus(back.WanaCross_Button, 0) end)
+    end
     log("MENU: Skills page opened")
 end
 
@@ -369,6 +402,7 @@ function closePanel(page, why)
     if panel then panel:SetVisibility(VIS_COLLAPSED) end
     local menu = menuOf(page)
     if menu then pcall(function() menu.WanaCross_WidgetSwitcher:SetVisibility(st.swVis or VIS_SELF_HIT_INVISIBLE) end) end
+    if menu and cfg.gamepadNav then wanaRegister(menu, {}, "back on the menu") end
     log("MENU: Skills page closed (%s)", why)
     if why == "back" then pcall(function() page:GiveBackFocusButtonMenuPause() end) end
 end
