@@ -73,6 +73,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.2.3** — page transitions like the game's, both ways (~0.6 s): the page you leave fades out
+  (`animOutSeconds`, 0.25 s), then the next one fades in with a short slide (`animInSeconds`,
+  0.35 s). The game's own FadeIn, played whole on the way back, took ~3 s: no longer used.
 - **0.2.2** — the Skills page fills the screen like the game's own pages (margins `pageMargins`,
   title on the left, bigger skills and texts), fades and slides in when it opens, and the main page
   plays its own animation when it comes back. Gamepad: the columns can really be crossed now (the

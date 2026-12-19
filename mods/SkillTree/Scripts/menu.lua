@@ -41,9 +41,9 @@
 -- cannot be made, the BACK button of v0.1 comes back.
 --
 -- v0.2.2: the page fills the screen like the game's own pages (CHALLENGES, TUTORIALS): the
--- overlay slot fills, with margins (pageMargins); title on the left like theirs. It fades and
--- slides in when it opens (a short loop that stops itself), and the main page plays its own
--- FadeIn animation when BACK brings it back.
+-- overlay slot fills, with margins (pageMargins); title on the left like theirs.
+-- v0.2.3: transitions both ways like the game's (~0.6 s): the page left fades out, the next one
+-- fades in with a short slide (the game's own FadeIn played whole took ~3 s: not used).
 --
 -- Nothing is kept across frames: pages and our widgets are found again through their path.
 ---------------------------------------------------------------------------
@@ -171,28 +171,44 @@ function newMenuButton(owner, model, label)
     return b
 end
 
--- v0.2.2: opening effect, like the game's pages: fade in + short slide up (~0.2 s).
--- A short loop that ends by itself; the widget is found again on every step.
-function fadeIn(en)
+-- v0.2.3: page transitions like the game's: the page we leave fades out (animOutSeconds), then
+-- the next one fades in with a short slide (animInSeconds). Time-based (os.clock) steps of a
+-- short loop that stops by itself; widgets found again on every step. A newer transition of the
+-- same page (gen) cancels the older one. onDone runs in the game thread.
+function tween(st, en, from, to, seconds, slide, onDone)
     local w = live(en)
-    if not w or not cfg.pageAnimation then return end
-    local steps, dy = 10, 24
-    pcall(function() w:SetRenderOpacity(0.0) end)
-    pcall(function() w:SetRenderTranslation({ X = 0.0, Y = dy }) end)
-    local i = 0
-    LoopAsync(18, function()
-        i = i + 1
-        local k = i
+    if not w then if onDone then onDone() end return end
+    local gen = st.animGen
+    pcall(function() w:SetRenderOpacity(from) end)
+    if slide then pcall(function() w:SetRenderTranslation({ X = 0.0, Y = slide }) end) end
+    local t0 = os.clock()
+    local finished = false
+    LoopAsync(15, function()
+        if finished or st.animGen ~= gen then return true end
         ExecuteInGameThread(function()
+            if finished or st.animGen ~= gen then return end
             local x = live(en)
-            if not x then return end
-            local t = math.min(1.0, k / steps)
+            local t = seconds > 0 and math.min(1.0, (os.clock() - t0) / seconds) or 1.0
             local e = 1 - (1 - t) * (1 - t)   -- ease out
-            pcall(function() x:SetRenderOpacity(e) end)
-            pcall(function() x:SetRenderTranslation({ X = 0.0, Y = dy * (1 - e) }) end)
+            if x then
+                pcall(function() x:SetRenderOpacity(from + (to - from) * e) end)
+                if slide then pcall(function() x:SetRenderTranslation({ X = 0.0, Y = slide * (1 - e) }) end) end
+            end
+            if t >= 1.0 and not finished then
+                finished = true
+                if onDone then local ok, err = pcall(onDone) if not ok then logErr("transition", err) end end
+            end
         end)
-        return i >= steps
+        return finished
     end)
+end
+
+function setOpacity(en, v)
+    local w = live(en)
+    if w then
+        pcall(function() w:SetRenderOpacity(v) end)
+        pcall(function() w:SetRenderTranslation({ X = 0.0, Y = 0.0 }) end)
+    end
 end
 
 -- the Escape menu that holds this main page (page -> its WidgetTree -> the menu)
@@ -423,10 +439,18 @@ function openPanel(page)
     local sw = menu.WanaCross_WidgetSwitcher
     local v = safe(function() return sw:GetVisibility() end)
     if type(v) == "number" and v ~= VIS_COLLAPSED then st.swVis = v end
-    sw:SetVisibility(VIS_COLLAPSED)
-    panel:SetVisibility(VIS_SELF_HIT_INVISIBLE)
     st.open = true
-    fadeIn(st.panel)
+    st.sw = entry(sw)
+    st.animGen = (st.animGen or 0) + 1
+    -- v0.2.3: the menu fades out, then our page fades in
+    local function show()
+        local s2, p2 = live(st.sw), live(st.panel)
+        if s2 then s2:SetVisibility(VIS_COLLAPSED) end
+        setOpacity(st.sw, 1.0)
+        if p2 then p2:SetVisibility(VIS_SELF_HIT_INVISIBLE) end
+        if cfg.pageAnimation then tween(st, st.panel, 0.0, 1.0, cfg.animInSeconds, 24, nil) end
+    end
+    if cfg.pageAnimation then tween(st, st.sw, 1.0, 0.0, cfg.animOutSeconds, nil, show) else show() end
     if cfg.gamepadNav then
         local list = { back and readProp(back, "WanaCross_Button") or nil }
         for _, en in ipairs(st.indicators or {}) do
@@ -456,17 +480,29 @@ function closePanel(page, why)
     local st = key and ST.pages[key]
     if not st or not st.open then return end
     st.open = false
-    local panel = live(st.panel)
-    if panel then panel:SetVisibility(VIS_COLLAPSED) end
+    st.animGen = (st.animGen or 0) + 1
     local menu = menuOf(page)
-    if menu then pcall(function() menu.WanaCross_WidgetSwitcher:SetVisibility(st.swVis or VIS_SELF_HIT_INVISIBLE) end) end
-    if menu and cfg.gamepadNav then wanaRegister(menu, {}, "back on the menu") end
-    log("MENU: Skills page closed (%s)", why)
-    if why ~= "menu reopened" then
-        pcall(function() page:GiveBackFocusButtonMenuPause() end)
-        -- the main page comes back with its own animation (WBP_ContentPageWidget_C.FadeIn)
-        pcall(function() page:PlayAnimation(page.FadeIn, 0.0, 1, 0, 1.0, false) end)
+    local function back()
+        local p2 = live(st.panel)
+        if p2 then p2:SetVisibility(VIS_COLLAPSED) end
+        setOpacity(st.panel, 1.0)
+        if menu then pcall(function() menu.WanaCross_WidgetSwitcher:SetVisibility(st.swVis or VIS_SELF_HIT_INVISIBLE) end) end
+        if menu and cfg.gamepadNav then wanaRegister(menu, {}, "back on the menu") end
     end
+    if why == "menu reopened" or not cfg.pageAnimation then
+        back()
+        setOpacity(st.sw, 1.0)
+        if why ~= "menu reopened" then pcall(function() page:GiveBackFocusButtonMenuPause() end) end
+    else
+        -- v0.2.3: our page fades out, then the menu fades in (instead of the game's 3 s FadeIn)
+        tween(st, st.panel, 1.0, 0.0, cfg.animOutSeconds, nil, function()
+            back()
+            tween(st, st.sw, 0.0, 1.0, cfg.animInSeconds, 24, nil)
+            local pg = safe(function() return StaticFindObject(key) end)
+            if valid(pg) then pcall(function() pg:GiveBackFocusButtonMenuPause() end) end
+        end)
+    end
+    log("MENU: Skills page closed (%s)", why)
 end
 
 ---------------------------------------------------------------------------
