@@ -11,7 +11,7 @@ next to **CHALLENGES**. Third mod of the series, after
 ## Status
 
 **In development — no release yet.** Current step: v0.2, the tree drawn on the **Skills** page
-(Escape menu, under *Challenges*), display only. Diagnostic: `mods/SkillTreeDiag` (read-only, v0.4).
+(Escape menu, under *Challenges*), display only. Diagnostic: `mods/SkillTreeDiag` (read-only, v0.5).
 
 The mod's texts follow the game's language: French when the game is in French, English otherwise
 (read from the game's own *Challenges* button every time the menu opens; `language` in
@@ -67,6 +67,7 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 | Alt+F8 | Hooks ON/OFF: gamepad navigation of the open menu (v0.3; `hookGame = true` for the mission flow) |
 | Alt+F9 | Navigation dump of the open Escape menu (WanaCross, Challenges vs Skills button) |
 | Alt+F1 | Page animation spy ON/OFF: the menu's animations, page switches and per-frame opacity / movement (v0.4) |
+| Alt+F12 | Layout dump of the page on screen: viewport, DPI scale, sizes, positions, anchors, fonts (v0.5) |
 | Alt+F3 | Marker in the log |
 | Alt+F2 | Summary (hook calls, widget classes seen) |
 

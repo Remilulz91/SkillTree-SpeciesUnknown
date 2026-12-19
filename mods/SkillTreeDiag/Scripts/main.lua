@@ -1,4 +1,4 @@
--- SkillTreeDiag v0.4 - UE4SS (Lua) diagnostic for Species: Unknown
+-- SkillTreeDiag v0.5 - UE4SS (Lua) diagnostic for Species: Unknown
 -- Author: Remilulz_91
 --
 -- Prepares the SkillTree mod (a skill tree opened from the Escape menu, next to CHALLENGES):
@@ -34,10 +34,14 @@
 --     length, spies the menu's page switch (_LaunchSwitchPage, SwitchPage, GetAnimInfo) and,
 --     while a switch plays, samples opacity / translation / scale / angle of every page and of
 --     its first two levels of children every 15 ms (changes only, time in ms).
+-- v0.5 (SkillTree v0.2.4: the Skills page looks smaller than the game's pages):
+--   - Alt+F12: layout dump of the page on screen: viewport size and DPI scale, then for every
+--     widget (depth 7) its real size / position on screen, its slot (canvas anchors, offsets,
+--     size, alignment; box padding, alignment, size rule) and the font size of every text.
 --
 -- READ-ONLY: no property written, no function blocked, no widget created.
 
-local VERSION = "0.4.0"
+local VERSION = "0.5.0"
 local MOD = "SkillTreeDiag"
 
 ---------------------------------------------------------------------------
@@ -54,6 +58,7 @@ default("hookGame", false)
 default("navHookPatterns", { "nav", "focus", "hover", "select", "button", "register", "setup" })
 default("navHookExclude", { "tick", "^executeubergraph" })
 default("animSampleMs", 15)
+default("layoutDepth", 7)
 default("animSampleSeconds", 3)
 default("uiClassPatterns", { "pause", "menu", "escape", "challenge", "quest", "option" })
 default("treeMaxDepth", 30)
@@ -964,6 +969,115 @@ local function toggleAnim()
 end
 
 ---------------------------------------------------------------------------
+-- Alt+F12 - layout dump (v0.5)
+---------------------------------------------------------------------------
+local function n1(x) return type(x) == "number" and string.format("%.1f", x) or "?" end
+local function v2(v) return v and ("(" .. n1(safe(function() return v.X end)) .. ", " .. n1(safe(function() return v.Y end)) .. ")") or "?" end
+local function margin(m)
+    if not m then return "?" end
+    return string.format("L%s T%s R%s B%s", n1(safe(function() return m.Left end)), n1(safe(function() return m.Top end)),
+        n1(safe(function() return m.Right end)), n1(safe(function() return m.Bottom end)))
+end
+
+local SBL, WLL
+local function libs()
+    SBL = SBL or safe(function() return StaticFindObject("/Script/UMG.Default__SlateBlueprintLibrary") end)
+    WLL = WLL or safe(function() return StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary") end)
+end
+
+-- real size and top-left on screen (slate units of the widget, then absolute pixels)
+local function geometry(w)
+    local g = safe(function() return w:GetCachedGeometry() end)
+    if not g or not valid(SBL) then return "geo ?" end
+    local ls = safe(function() return SBL:GetLocalSize(g) end)
+    local as = safe(function() return SBL:GetAbsoluteSize(g) end)
+    local tl = safe(function() return SBL:LocalToAbsolute(g, { X = 0.0, Y = 0.0 }) end)
+    return string.format("size %s px %s at %s", v2(ls), v2(as), v2(tl))
+end
+
+local function slotInfo(w)
+    local s = readProp(w, "Slot")
+    if not valid(s) then return "" end
+    local cn = className(s)
+    if cn == "CanvasPanelSlot" then
+        local a = safe(function() return s:GetAnchors() end)
+        local o = safe(function() return s:GetOffsets() end)
+        local al = safe(function() return s:GetAlignment() end)
+        local auto = safe(function() return s:GetAutoSize() end)
+        return string.format(" | canvas anchors min%s max%s offsets %s align%s auto=%s",
+            v2(safe(function() return a.Minimum end)), v2(safe(function() return a.Maximum end)), margin(o), v2(al), tostring(auto))
+    end
+    local parts = { " | " .. cn:gsub("Slot$", "") }
+    local p = readProp(s, "Padding")
+    if p then parts[#parts + 1] = "pad " .. margin(p) end
+    local h, v = readProp(s, "HorizontalAlignment"), readProp(s, "VerticalAlignment")
+    if h ~= nil or v ~= nil then parts[#parts + 1] = "h" .. tostring(h) .. " v" .. tostring(v) end
+    local z = readProp(s, "Size")
+    local rule = z and safe(function() return z.SizeRule end)
+    if rule ~= nil then parts[#parts + 1] = "size " .. tostring(rule) .. ":" .. n1(safe(function() return z.Value end)) end
+    return table.concat(parts, " ")
+end
+
+local function extraInfo(w, cn)
+    local parts = {}
+    if cn:find("Text") then
+        local sz = safe(function() return w.Font.Size end)
+        if sz then parts[#parts + 1] = "font " .. n1(sz) end
+        local t = wtext(w, cn)
+        if t then parts[#parts + 1] = '"' .. t:sub(1, 40) .. '"' end
+    elseif cn == "SizeBox" then
+        for _, n in ipairs({ "WidthOverride", "HeightOverride", "MinDesiredWidth", "MaxDesiredWidth" }) do
+            if readProp(w, "bOverride_" .. n) == true then parts[#parts + 1] = n .. "=" .. n1(readProp(w, n)) end
+        end
+    elseif cn == "ScaleBox" then
+        parts[#parts + 1] = "stretch=" .. tostring(readProp(w, "Stretch")) .. " userScale=" .. n1(readProp(w, "UserSpecifiedScale"))
+    end
+    local ds = safe(function() return w:GetDesiredSize() end)
+    if ds then parts[#parts + 1] = "desired " .. v2(ds) end
+    return #parts > 0 and (" | " .. table.concat(parts, " ")) or ""
+end
+
+local function layoutTree(w, depth, prefix, state)
+    if depth > cfg.layoutDepth or not valid(w) or state.n > 900 then return end
+    local cn = className(w)
+    local vis = wvis(w)
+    if vis == "Collapsed" then return end
+    state.n = state.n + 1
+    log("LAYOUT %s%s <%s> %s%s%s", string.rep("  ", depth), shortName(w), cn, geometry(w), slotInfo(w), extraInfo(w, cn))
+    for _, c in ipairs(wchildren(w)) do layoutTree(c, depth + 1, prefix, state) end
+end
+
+local function layoutDump()
+    libs()
+    local menu = openMenu()
+    log("================ LAYOUT DUMP ================")
+    if not menu then log("No Escape menu on screen: open the page to measure first") return end
+    if valid(WLL) then
+        log("viewport size %s  scale (DPI) %s", v2(safe(function() return WLL:GetViewportSize(menu) end)),
+            n1(safe(function() return WLL:GetViewportScale(menu) end)))
+    end
+    log("menu: %s", geometry(menu))
+    local sw = readProp(menu, "WanaCross_WidgetSwitcher")
+    local idx = valid(sw) and safe(function() return sw:GetActiveWidgetIndex() end) or nil
+    local active = valid(sw) and safe(function() return sw:GetActiveWidget() end) or nil
+    log("switcher active page %s: %s | switcher %s%s", tostring(idx), fmtValue(active), wvis(sw), slotInfo(sw))
+    -- the overlay that holds the pages (and the Skills page of SkillTree, if open)
+    local ov = valid(sw) and safe(function() return sw:GetParent() end) or nil
+    if valid(ov) then log("pages overlay <%s> %s%s", className(ov), geometry(ov), slotInfo(ov)) end
+    if wvis(sw) ~= "Collapsed" and valid(active) then
+        log("---- game page on screen: %s", shortName(active))
+        layoutTree(active, 0, "", { n = 0 })
+    end
+    for _, c in ipairs(valid(ov) and wchildren(ov) or {}) do
+        if addr(c) ~= addr(sw) and wvis(c) ~= "Collapsed" then
+            log("---- other page in the overlay (SkillTree): %s", shortName(c))
+            layoutTree(c, 0, "", { n = 0 })
+        end
+    end
+    log("================ LAYOUT DUMP END ================")
+end
+
+---------------------------------------------------------------------------
 -- Alt+F2 summary / Alt+F3 marker
 ---------------------------------------------------------------------------
 local function summary()
@@ -1008,6 +1122,7 @@ log("%s v%s loaded (READ-ONLY). Log: %s", MOD, VERSION, LOG_PATH)
 log("Keys: %s%s UI scan | %s%s stats | %s%s monitor | %s%s hooks | %s%s nav | %s%s anim | %s%s marker | %s%s summary",
     prefix, cfg.keys.ui, prefix, cfg.keys.stats, prefix, cfg.keys.monitor, prefix, cfg.keys.hooks,
     prefix, cfg.keys.nav, prefix, cfg.keys.anim or "F1", prefix, cfg.keys.marker, prefix, cfg.keys.summary)
+log("v0.5: %s%s layout dump of the page on screen", prefix, cfg.keys.layout or "F12")
 
 bind(cfg.keys.ui, scanUI, "UI scan")
 bind(cfg.keys.stats, scanStats, "stats scan")
@@ -1015,5 +1130,6 @@ bind(cfg.keys.monitor, toggleMonitor, "monitor")
 bind(cfg.keys.hooks, toggleHooks, "hooks")
 bind(cfg.keys.nav, navDump, "nav dump")
 bind(cfg.keys.anim or "F1", toggleAnim, "anim spy")
+bind(cfg.keys.layout or "F12", layoutDump, "layout dump")
 bind(cfg.keys.marker, marker, "marker")
 bind(cfg.keys.summary, summary, "summary")
