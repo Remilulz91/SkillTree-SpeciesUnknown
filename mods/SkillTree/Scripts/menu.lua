@@ -42,6 +42,8 @@
 --
 -- v0.2.2: the page fills the screen like the game's own pages (CHALLENGES, TUTORIALS): the
 -- overlay slot fills, with margins (pageMargins); title on the left like theirs.
+-- v0.2.5 (SkillTreeDiag v0.5): the overlay that holds the pages already has the game's margins
+-- (100 / 50 / 100 / 50) and CHALLENGES fills it whole: no margin of our own any more.
 -- v0.2.3: transitions both ways like the game's: the page left fades out, the next one fades in.
 -- v0.2.4 (measured by SkillTreeDiag v0.4 on CHALLENGES / TUTORIALS): the game only fades the
 -- page's opacity, no movement: out 0.15 s linear, interDelay 0.05 s, in 0.15 s linear (its
@@ -660,7 +662,8 @@ function buildFooter(menu, page, cp, col, st)
         end
     end
     -- the footer row: right-aligned like the CHALLENGES page (EHorizontalAlignment Right = 3)
-    applySlot(col:AddChild(border), { pad = { Left = 20, Top = 10, Right = 20, Bottom = 10 }, h = ALIGN_FILL })
+    -- v0.2.5: placed like the CHALLENGES footer (its own slot: padding 15 / 15 / 15 / 0)
+    applySlot(col:AddChild(border), readSlot(srcBorder) or { pad = { Left = 15, Top = 15, Right = 15, Bottom = 0 }, h = ALIGN_FILL })
     pcall(function() border:SetHorizontalAlignment(3) end)
     hookIndicatorClass(back)
     hookBackKey(menu)

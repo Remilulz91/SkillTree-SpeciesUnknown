@@ -19,10 +19,13 @@ if not cfg.enabled then return end
 
 ROMAN = { "I", "II", "III", "IV" }
 -- v0.2.2: bigger, closer to the game's own pages
+-- v0.2.5 (measured with SkillTreeDiag v0.5 on CHALLENGES / TUTORIALS): no fixed width any more,
+-- the columns share the page width like the game's pages (Fill: crew 3/4, host 1/4) so the tree
+-- follows any resolution / aspect ratio; buttons 80 high like TUTORIALS', font 22 like the menu's.
 TREE = {
-    nodeWidth = 330, nodeHeight = 64, nodeFont = 20,
-    columnGap = 14, groupGap = 40,
-    fontPoints = 24, fontGroup = 30, fontBranch = 24, fontNote = 17, fontInfo = 21, infoHeight = 130,
+    nodeHeight = 80, nodeFont = 22,
+    columnGap = 12, groupGap = 30, rowPad = 30,
+    fontPoints = 24, fontGroup = 30, fontBranch = 24, fontNote = 18, fontInfo = 22, infoHeight = 120,
     lockedOpacity = 0.4,
 }
 TEXT.points  = { "Points: %d / %d  -  %d to spend", "Points : %d / %d  -  %d à dépenser" }
@@ -74,8 +77,7 @@ function newNode(menu, chall, outer, label)
     local box = construct("SizeBox", outer)
     local b = newMenuButton(menu, chall, label)
     if not box or not b then return nil end
-    pcall(function() box:SetWidthOverride(TREE.nodeWidth) end)
-    pcall(function() box:SetHeightOverride(TREE.nodeHeight) end)
+    pcall(function() box:SetHeightOverride(TREE.nodeHeight) end)   -- width: the column's
     pcall(function() b.FontSize = TREE.nodeFont end)
     -- v0.2.2: no blocked direction. The button's own "Right Block" (copied from CHALLENGES) is
     -- applied again to its WanaCross_Button on every (pre)construct: cleared on the button itself.
@@ -113,8 +115,8 @@ function buildTree(menu, page, col, st)
     -- the two groups side by side
     local row = hbox(tree)
     if not row then return false end
-    addTo(col, row, { pad = { Left = 20, Top = 4, Right = 20, Bottom = 4 }, size = { Value = 1.0, SizeRule = 1 },
-        h = ALIGN_CENTER, v = 1 })
+    addTo(col, row, { pad = { Left = TREE.rowPad, Top = 4, Right = TREE.rowPad, Bottom = 4 },
+        size = { Value = 1.0, SizeRule = 1 }, h = ALIGN_FILL, v = 1 })
     local function group(gkey)
         local g = vbox(tree)
         local label = newText(txtSrc, tree, L(GROUPS[gkey].name), TREE.fontGroup)
@@ -123,7 +125,7 @@ function buildTree(menu, page, col, st)
             st.headers[#st.headers + 1] = { w = entry(label), text = GROUPS[gkey].name }
         end
         local cols = hbox(tree)
-        addTo(g, cols, { h = ALIGN_CENTER })
+        addTo(g, cols, { h = ALIGN_FILL })
         return g, cols
     end
     local crew, crewCols = group("crew")
@@ -141,7 +143,7 @@ function buildTree(menu, page, col, st)
         for _, s in ipairs(b.skills) do
             local box, btn = newNode(menu, chall, tree, L(s.label))
             if box then
-                addTo(c, box, { pad = { Left = 0, Top = 4, Right = 0, Bottom = 4 }, h = ALIGN_CENTER })
+                addTo(c, box, { pad = { Left = 0, Top = 6, Right = 0, Bottom = 6 }, h = ALIGN_FILL })
                 st.nodes[s.key] = entry(btn)
                 ST.ours[fullName(btn)] = { role = "node", page = pageKey(page), skill = s.key }
                 buttons[#buttons + 1] = readProp(btn, "WanaCross_Button")
@@ -150,7 +152,8 @@ function buildTree(menu, page, col, st)
                 for _, n in ipairs(WANA_BLOCKS) do pcall(function() wb[n] = false end) end
             end
         end
-        addTo(cols, c, { pad = { Left = TREE.columnGap, Top = 0, Right = TREE.columnGap, Bottom = 0 }, v = 1 })
+        addTo(cols, c, { pad = { Left = TREE.columnGap, Top = 0, Right = TREE.columnGap, Bottom = 0 },
+            size = { Value = 1.0, SizeRule = 1 }, h = ALIGN_FILL, v = 1 })   -- every column the same width
     end
 
     -- host note under its column
@@ -158,17 +161,16 @@ function buildTree(menu, page, col, st)
     if note then
         pcall(function() note:SetAutoWrapText(true) end)
         pcall(function() note:SetJustification(JUSTIFY_CENTER) end)
-        local nb = construct("SizeBox", tree)
-        if nb then
-            pcall(function() nb:SetWidthOverride(TREE.nodeWidth) end)
-            nb:AddChild(note)
-            addTo(host, nb, { pad = { Left = 0, Top = 10, Right = 0, Bottom = 0 }, h = ALIGN_CENTER })
-        end
+        addTo(host, note, { pad = { Left = TREE.columnGap, Top = 10, Right = TREE.columnGap, Bottom = 0 }, h = ALIGN_FILL })
         st.headers[#st.headers + 1] = { w = entry(note), text = GROUPS.host.note }
     end
 
     -- crew | separator | host
-    addTo(row, crew, { pad = { Left = 0, Top = 0, Right = TREE.groupGap, Bottom = 0 }, v = 1 })
+    -- groups share the width by their number of columns (crew 3, host 1)
+    local nCrew, nHost = 0, 0
+    for _, b in ipairs(BRANCHES) do if b.group == "host" then nHost = nHost + 1 else nCrew = nCrew + 1 end end
+    addTo(row, crew, { pad = { Left = 0, Top = 0, Right = TREE.groupGap, Bottom = 0 },
+        size = { Value = nCrew, SizeRule = 1 }, h = ALIGN_FILL, v = 1 })
     local vs = construct("SizeBox", tree)
     local line = cloneImage(sepSrc, tree)
     if vs and line then
@@ -176,7 +178,8 @@ function buildTree(menu, page, col, st)
         vs:AddChild(line)
         addTo(row, vs, { v = ALIGN_FILL })
     end
-    addTo(row, host, { pad = { Left = TREE.groupGap, Top = 0, Right = 0, Bottom = 0 }, v = 1 })
+    addTo(row, host, { pad = { Left = TREE.groupGap, Top = 0, Right = 0, Bottom = 0 },
+        size = { Value = math.max(1, nHost), SizeRule = 1 }, h = ALIGN_FILL, v = 1 })
 
     -- info text: the selected skill
     local info = newText(txtSrc, tree, L(TEXT.pick), TREE.fontInfo)

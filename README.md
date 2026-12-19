@@ -75,6 +75,11 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.2.5** — page size copied from the game (measured with SkillTreeDiag v0.5): the Skills page
+  fills the same area as Challenges (no margin of its own), the columns share the width in
+  proportion (crew 3/4, host 1/4, every column the same width, no fixed width) so it follows any
+  resolution and aspect ratio; skill buttons 80 high (like Tutorials), font 22 (like the menu),
+  footer placed like the Challenges one.
 - **0.2.4** — transitions copied from the game (measured with SkillTreeDiag v0.4 on Challenges and
   Tutorials): a pure opacity fade, no movement — out 0.15 s, pause 0.05 s, in 0.15 s, linear
   (`animOutSeconds`, `animDelaySeconds`, `animInSeconds`).
