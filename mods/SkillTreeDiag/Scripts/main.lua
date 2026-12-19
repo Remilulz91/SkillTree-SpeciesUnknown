@@ -1,0 +1,669 @@
+-- SkillTreeDiag v0.1 - UE4SS (Lua) diagnostic for Species: Unknown
+-- Author: Remilulz_91
+--
+-- Prepares the SkillTree mod (a skill tree opened from the Escape menu, next to CHALLENGES):
+--   Alt+F5  UI scan    : every widget on screen, as a tree (buttons, texts, visibility),
+--                        plus every "menu-like" widget class that exists (pause, challenges...)
+--   Alt+F6  stats scan : players (Blueprint properties, movement), player state, controller,
+--                        game mode / state, game instance; replicated properties tagged [NET]
+--   Alt+F7  monitor    : logs widgets entering / leaving the screen, dumps them once per class
+--   Alt+F8  hooks      : spies menu buttons (BndEvt__...) and mission-flow functions
+--   Alt+F3  marker     : numbered marker in the log
+--   Alt+F2  summary    : hook call counts + widget classes seen
+--
+-- Lessons kept from AlliedDefenseDiag / LightSenseDiag:
+--   - no NotifyOnNewObject / ExecuteWithDelay (callbacks outside the game thread crashed v0.1);
+--   - every key and every loop tick runs inside ExecuteInGameThread;
+--   - hooks OFF really unregisters them: turn them OFF before leaving a mission.
+--
+-- READ-ONLY: no property written, no function blocked, no widget created.
+
+local VERSION = "0.1.0"
+local MOD = "SkillTreeDiag"
+
+---------------------------------------------------------------------------
+-- Configuration
+---------------------------------------------------------------------------
+local okCfg, cfg = pcall(require, "config")
+if not okCfg or type(cfg) ~= "table" then cfg = {} end
+local function default(k, v) if cfg[k] == nil then cfg[k] = v end end
+default("playerBaseClass", "BP_ParentCharacter_C")
+default("gameInstanceClass", "BP_MyGameInstance_C")
+default("modifier", "ALT")
+default("keys", { summary = "F2", marker = "F3", ui = "F5", stats = "F6", monitor = "F7", hooks = "F8" })
+default("uiClassPatterns", { "pause", "menu", "escape", "challenge", "quest", "option" })
+default("treeMaxDepth", 12)
+default("treeMaxLines", 600)
+default("dumpWidgetClass", true)
+default("monitorIntervalMs", 500)
+default("autoDumpOnScreen", true)
+default("logNewClasses", true)
+default("highlightPatterns", { "health", "stamina", "speed", "damage", "revive" })
+default("movementProps", { "MaxWalkSpeed", "MaxWalkSpeedCrouched", "JumpZVelocity" })
+default("tagReplicated", true)
+default("uiHookPatterns", { "bndevt", "click", "open", "close" })
+default("gameHookPatterns", { "end", "extract", "success", "complete" })
+default("hookExclude", { "^executeubergraph", "^receivetick$", "^userconstructionscript$", "tick" })
+default("maxHooks", 120)
+default("logHookInstall", false)
+default("hookDedupSeconds", 2.0)
+
+---------------------------------------------------------------------------
+-- Log (one timestamped file per game launch, in the mod folder)
+---------------------------------------------------------------------------
+local function modDir()
+    local ok, info = pcall(debug.getinfo, modDir, "S")
+    if ok and info and type(info.source) == "string" then
+        local src = info.source:gsub("^@", "")
+        local scripts = src:match("^(.*)[/\\][^/\\]+$")
+        if scripts then return scripts:match("^(.*)[/\\][^/\\]+$") or scripts end
+    end
+    return "."
+end
+
+local LOG_PATH = modDir() .. "\\SkillTreeDiag_" .. os.date("%Y%m%d_%H%M%S") .. ".log"
+local logFile = io.open(LOG_PATH, "a")
+
+local function log(fmt, ...)
+    local msg
+    if select("#", ...) > 0 then
+        local ok, s = pcall(string.format, fmt, ...)
+        msg = ok and s or (tostring(fmt) .. " <format err>")
+    else
+        msg = tostring(fmt)
+    end
+    pcall(print, "[" .. MOD .. "] " .. msg .. "\n")
+    if logFile then
+        pcall(function()
+            logFile:write(tostring(os.date("%H:%M:%S")) .. " " .. msg .. "\n")
+            logFile:flush()
+        end)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Helpers
+---------------------------------------------------------------------------
+local function safe(f, ...)
+    local ok, r = pcall(f, ...)
+    if ok then return r end
+    return nil
+end
+
+local function valid(o)
+    if o == nil or type(o) ~= "userdata" then return false end
+    return safe(function() return o:IsValid() end) == true
+end
+
+local function fullName(o)  return safe(function() return o:GetFullName() end) or "?" end
+local function shortName(o) return safe(function() return o:GetFName():ToString() end) or "?" end
+local function classOf(o)   return safe(function() return o:GetClass() end) end
+local function className(o) return shortName(classOf(o)) end
+local function fieldClassName(p) return safe(function() return p:GetClass():GetFName():ToString() end) or "?" end
+local function isDefaultObject(o) return string.find(shortName(o), "Default__", 1, true) ~= nil end
+local function objPath(o) return (fullName(o):gsub("^%S+%s+", "")) end
+local function addr(o) return safe(function() return o:GetAddress() end) end
+local function readProp(o, name) return safe(function() return o[name] end) end
+local function isBp(name) return type(name) == "string" and name:sub(-2) == "_C" end
+local function objKey(o) return addr(o) or fullName(o) end
+
+local function matchAny(name, patterns)
+    local n = string.lower(name or "")
+    for _, p in ipairs(patterns or {}) do
+        if safe(function() return n:find(p) end) then return true end
+    end
+    return false
+end
+
+local function inList(name, list)
+    for _, n in ipairs(list or {}) do if n == name then return true end end
+    return false
+end
+
+-- Class chain of an object: { {cls=UClass, name="BP_X_C"}, ... } from most derived to UObject
+local function classChain(o)
+    local out = {}
+    local c = classOf(o)
+    local guard = 0
+    while valid(c) and guard < 40 do
+        out[#out + 1] = { cls = c, name = shortName(c) }
+        local cur = c
+        c = safe(function() return cur:GetSuperStruct() end)
+        guard = guard + 1
+    end
+    return out
+end
+
+local function chainNames(o)
+    local n = {}
+    for _, l in ipairs(classChain(o)) do n[#n + 1] = l.name end
+    return n
+end
+
+local function chainHas(o, name) return inList(name, chainNames(o)) end
+
+local function fmtNum(v)
+    if math.type and math.type(v) == "integer" then return tostring(v) end
+    if v == math.floor(v) and math.abs(v) < 1e15 then return string.format("%d", v) end
+    return string.format("%.2f", v)
+end
+
+local function fmtVec(v)
+    local x = safe(function() return v.X end)
+    if type(x) ~= "number" then return nil end
+    return string.format("(%.0f, %.0f, %.0f)", x, safe(function() return v.Y end) or 0, safe(function() return v.Z end) or 0)
+end
+
+local function pawnTag(o)
+    if valid(readProp(o, "PlayerState")) and chainHas(o, "Pawn") then return " [PLAYER]" end
+    return ""
+end
+
+local function fmtValue(v)
+    if v == nil then return "nil" end
+    local t = type(v)
+    if t == "number" then return fmtNum(v) end
+    if t == "table" then return fmtVec(v) or tostring(v) end
+    if t ~= "userdata" then return tostring(v) end
+    local n = safe(function() return v:GetArrayNum() end)
+    if type(n) == "number" then return "TArray[" .. n .. "]" end
+    local isObj = safe(function() return v.IsValid ~= nil and v.GetFullName ~= nil end)
+    if isObj then
+        if not valid(v) then return "None" end
+        return shortName(v) .. " <" .. className(v) .. ">" .. pawnTag(v)
+    end
+    local s = safe(function() return v:ToString() end)
+    if type(s) == "string" then return '"' .. s .. '"' end
+    return fmtVec(v) or tostring(v)
+end
+
+local function findAll(cname)
+    local out = {}
+    for _, a in ipairs(safe(function() return FindAllOf(cname) end) or {}) do
+        if valid(a) and not isDefaultObject(a) then out[#out + 1] = a end
+    end
+    return out
+end
+
+local function findFirst(cname)
+    for _, a in ipairs(findAll(cname)) do return a end
+    return nil
+end
+
+-- Host or client? The GameMode only exists on the server (host / solo).
+local function authorityLabel()
+    if valid(findFirst("GameModeBase")) then return "HOST/SOLO (GameMode present)" end
+    return "CLIENT (no GameMode here)"
+end
+
+---------------------------------------------------------------------------
+-- Class dumps (properties + functions), highlighted names marked "**"
+---------------------------------------------------------------------------
+local dumped = {}   -- class full name -> true (reset on every scan)
+
+local CPF_NET = 0x20   -- property is replicated
+local function netTag(p)
+    if not cfg.tagReplicated then return "" end
+    local r = safe(function() return p:HasAnyPropertyFlags(CPF_NET) end)
+    if r == true then return " [NET]" end
+    return ""
+end
+
+local function propList(cls)
+    local out = {}
+    safe(function()
+        cls:ForEachProperty(function(p)
+            out[#out + 1] = { name = shortName(p), type = fieldClassName(p), net = netTag(p) }
+        end)
+    end)
+    return out
+end
+
+local function funcParams(f)
+    local params = {}
+    safe(function()
+        f:ForEachProperty(function(p)
+            params[#params + 1] = { name = shortName(p), type = fieldClassName(p) }
+        end)
+    end)
+    return params
+end
+
+local function isLocalVar(name)
+    return name:find("^CallFunc_") or name:find("^K2Node_") or name:find("^Temp_") or name:find("^LocalVar")
+end
+
+local function dumpClassLevel(cls, obj, levelName)
+    log("    [%s] %s", levelName, fullName(cls))
+    for _, p in ipairs(propList(cls)) do
+        local mark = matchAny(p.name, cfg.highlightPatterns) and "**" or "  "
+        log("    %s prop  %-36s %-20s = %s%s", mark, p.name, p.type, fmtValue(readProp(obj, p.name)), p.net)
+    end
+    local funcs = {}
+    safe(function() cls:ForEachFunction(function(f) funcs[#funcs + 1] = f end) end)
+    for _, f in ipairs(funcs) do
+        local ps = {}
+        for _, p in ipairs(funcParams(f)) do
+            if not isLocalVar(p.name) then ps[#ps + 1] = p.name .. ":" .. p.type end
+        end
+        local fname = shortName(f)
+        local mark = matchAny(fname, cfg.highlightPatterns) and "**" or "  "
+        log("    %s func  %s(%s)", mark, fname, table.concat(ps, ", "))
+    end
+end
+
+-- Values only (class already dumped): highlighted properties of this instance
+local function dumpLevelValues(cls, obj, levelName)
+    local parts = {}
+    for _, p in ipairs(propList(cls)) do
+        if matchAny(p.name, cfg.highlightPatterns) then
+            parts[#parts + 1] = p.name .. "=" .. fmtValue(readProp(obj, p.name))
+        end
+    end
+    log("    [%s] (dumped above) values: %s", levelName, #parts > 0 and table.concat(parts, " | ") or "-")
+end
+
+local STOP = { Actor = true, Pawn = true, Character = true, Controller = true, PlayerController = true,
+               PlayerState = true, GameModeBase = true, GameStateBase = true, GameInstance = true,
+               UserWidget = true, Widget = true, ActorComponent = true, Object = true }
+
+-- Blueprint levels only (until an engine STOP class)
+local function dumpObject(obj, label)
+    if not valid(obj) then log("  %s: None", label) return end
+    local chain = classChain(obj)
+    local names = {}
+    for _, l in ipairs(chain) do names[#names + 1] = l.name end
+    log("  %s %s : %s", label, shortName(obj), table.concat(names, " > "))
+    for _, l in ipairs(chain) do
+        if STOP[l.name] then break end
+        if isBp(l.name) then
+            local key = fullName(l.cls)
+            if dumped[key] then
+                dumpLevelValues(l.cls, obj, l.name)
+            else
+                dumped[key] = true
+                dumpClassLevel(l.cls, obj, l.name)
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Widgets
+---------------------------------------------------------------------------
+local VIS = { [0] = "Visible", [1] = "Collapsed", [2] = "Hidden", [3] = "HitTestInvisible",
+              [4] = "SelfHitTestInvisible" }
+
+local function wchildren(wd)
+    local out = {}
+    local n = safe(function() return wd:GetChildrenCount() end)
+    if type(n) == "number" then
+        for i = 0, n - 1 do
+            local c = safe(function() return wd:GetChildAt(i) end)
+            if valid(c) then out[#out + 1] = c end
+        end
+    else
+        -- a UserWidget: its content is the root of its own WidgetTree
+        local tree = readProp(wd, "WidgetTree")
+        local root = valid(tree) and readProp(tree, "RootWidget") or nil
+        if valid(root) then out[1] = root end
+    end
+    return out
+end
+
+local function wtext(wd, cname)
+    if not cname:find("Text") then return nil end
+    local t = safe(function() return wd:GetText():ToString() end)
+    if type(t) == "string" and t ~= "" then return t:gsub("[\r\n]+", " / ") end
+    return nil
+end
+
+local function wvis(wd)
+    local v = safe(function() return wd:GetVisibility() end)
+    if type(v) == "number" then return VIS[v] or tostring(v) end
+    return "?"
+end
+
+local function onScreen(w) return safe(function() return w:IsInViewport() end) == true end
+
+-- One line per widget: name <class> visibility [BUTTON] "text"
+local function dumpTree(wd, depth, state)
+    if state.lines >= cfg.treeMaxLines then
+        if not state.cut then state.cut = true log("    ... (tree cut at %d lines)", cfg.treeMaxLines) end
+        return
+    end
+    if depth > cfg.treeMaxDepth or not valid(wd) then return end
+    local cname = className(wd)
+    local tags = ""
+    if chainHas(wd, "Button") then tags = tags .. " [BUTTON]" end
+    if chainHas(wd, "UserWidget") and depth > 0 then tags = tags .. " [USERWIDGET]" end
+    local t = wtext(wd, cname)
+    log("    %s%s <%s> %s%s%s", string.rep("  ", depth), shortName(wd), cname, wvis(wd), tags,
+        t and (' "' .. t .. '"') or "")
+    state.lines = state.lines + 1
+    for _, c in ipairs(wchildren(wd)) do dumpTree(c, depth + 1, state) end
+end
+
+local function dumpWidget(w, label)
+    log("  %s %s <%s> on screen=%s visibility=%s", label, shortName(w), className(w),
+        tostring(onScreen(w)), wvis(w))
+    log("    path: %s", objPath(w))
+    dumpTree(w, 0, { lines = 0 })
+    if cfg.dumpWidgetClass then
+        for _, l in ipairs(classChain(w)) do
+            if STOP[l.name] then break end
+            if isBp(l.name) then
+                local key = fullName(l.cls)
+                if not dumped[key] then
+                    dumped[key] = true
+                    dumpClassLevel(l.cls, w, l.name)
+                end
+            end
+        end
+    end
+end
+
+local function allWidgets() return findAll("UserWidget") end
+
+-- Alt+F5
+local function scanUI()
+    dumped = {}
+    log("================ UI SCAN (%s) ================", authorityLabel())
+    local widgets = allWidgets()
+    local shown, menuClasses, menuOrder = {}, {}, {}
+    for _, w in ipairs(widgets) do
+        if onScreen(w) then shown[#shown + 1] = w end
+        local cn = className(w)
+        if matchAny(cn, cfg.uiClassPatterns) then
+            if not menuClasses[cn] then
+                menuClasses[cn] = { n = 0, shown = 0, path = objPath(classOf(w)) }
+                menuOrder[#menuOrder + 1] = cn
+            end
+            menuClasses[cn].n = menuClasses[cn].n + 1
+            if onScreen(w) then menuClasses[cn].shown = menuClasses[cn].shown + 1 end
+        end
+    end
+    log("UserWidgets: %d alive, %d on screen", #widgets, #shown)
+    log("-- Menu-like widget classes (alive, even off screen):")
+    table.sort(menuOrder)
+    for _, cn in ipairs(menuOrder) do
+        local m = menuClasses[cn]
+        log("  %-44s x%d (on screen %d)  %s", cn, m.n, m.shown, m.path)
+    end
+    log("-- Widgets on screen (tree):")
+    for i, w in ipairs(shown) do dumpWidget(w, "SCREEN #" .. i) end
+    log("================ UI SCAN END ================")
+end
+
+---------------------------------------------------------------------------
+-- Alt+F6 - stats scan
+---------------------------------------------------------------------------
+local function scanStats()
+    dumped = {}
+    log("================ STATS SCAN (%s) ================", authorityLabel())
+    local players = findAll(cfg.playerBaseClass)
+    log("Players: %d", #players)
+    local seenStates, seenCtrls = {}, {}
+    for i, p in ipairs(players) do
+        dumpObject(p, "PLAYER #" .. i)
+        local mv = readProp(p, "CharacterMovement")
+        if valid(mv) then
+            local parts = {}
+            for _, n in ipairs(cfg.movementProps) do parts[#parts + 1] = n .. "=" .. fmtValue(readProp(mv, n)) end
+            log("    movement <%s>: %s", className(mv), table.concat(parts, " | "))
+        end
+        local ps = readProp(p, "PlayerState")
+        if valid(ps) and not seenStates[objKey(ps)] then
+            seenStates[objKey(ps)] = true
+            log("    player name: %s", fmtValue(safe(function() return ps:GetPlayerName() end)))
+            dumpObject(ps, "  PLAYERSTATE")
+        end
+        local ctrl = readProp(p, "Controller")
+        if valid(ctrl) and not seenCtrls[objKey(ctrl)] then
+            seenCtrls[objKey(ctrl)] = true
+            dumpObject(ctrl, "  CONTROLLER")
+        end
+    end
+    -- the local controller even without a pawn (lobby, spectator)
+    for _, c in ipairs(findAll("PlayerController")) do
+        if not seenCtrls[objKey(c)] then
+            seenCtrls[objKey(c)] = true
+            dumpObject(c, "CONTROLLER (no pawn)")
+        end
+    end
+    dumpObject(findFirst("GameModeBase"), "GAMEMODE")
+    dumpObject(findFirst("GameStateBase"), "GAMESTATE")
+    dumpObject(findFirst(cfg.gameInstanceClass) or findFirst("GameInstance"), "GAMEINSTANCE")
+    log("================ STATS SCAN END ================")
+end
+
+---------------------------------------------------------------------------
+-- Alt+F7 - monitor: widgets entering / leaving the screen
+---------------------------------------------------------------------------
+local monitor = { on = false, gen = 0, busy = false, shown = {}, ticks = 0 }
+local classesSeen, classOrder = {}, {}
+local autoDumped = {}
+
+local function monitorTick()
+    monitor.ticks = monitor.ticks + 1
+    local now = {}
+    for _, w in ipairs(allWidgets()) do
+        local cn = className(w)
+        if not classesSeen[cn] then
+            classesSeen[cn] = true
+            classOrder[#classOrder + 1] = cn
+            if cfg.logNewClasses and monitor.ticks > 1 then
+                log("NEW CLASS   %s%s", cn, matchAny(cn, cfg.uiClassPatterns) and "  ** menu-like" or "")
+            end
+        end
+        if onScreen(w) then
+            local k = objKey(w)
+            now[k] = { name = shortName(w), cls = cn, w = w }
+            if not monitor.shown[k] and monitor.ticks > 1 then
+                log("SCREEN IN   %s <%s>", shortName(w), cn)
+                if cfg.autoDumpOnScreen and not autoDumped[cn] then
+                    autoDumped[cn] = true
+                    dumpWidget(w, "AUTO DUMP")
+                end
+            end
+        end
+    end
+    for k, v in pairs(monitor.shown) do
+        if not now[k] then log("SCREEN OUT  %s <%s>", v.name, v.cls) end
+    end
+    monitor.shown = now
+end
+
+local function toggleMonitor()
+    monitor.on = not monitor.on
+    monitor.gen = monitor.gen + 1
+    if not monitor.on then log("MONITOR: OFF (%d ticks)", monitor.ticks) return end
+    monitor.shown, monitor.ticks = {}, 0
+    log("MONITOR: ON (%d ms) - widgets already on screen are not logged, only changes", cfg.monitorIntervalMs)
+    local myGen = monitor.gen
+    LoopAsync(cfg.monitorIntervalMs, function()
+        if not monitor.on or monitor.gen ~= myGen then return true end
+        if not monitor.busy then
+            monitor.busy = true
+            ExecuteInGameThread(function()
+                local ok, err = pcall(monitorTick)
+                if not ok then log("MONITOR error: %s", tostring(err)) end
+                monitor.busy = false
+            end)
+        end
+        return false
+    end)
+end
+
+---------------------------------------------------------------------------
+-- Alt+F8 - hooks (log only). OFF really unregisters every hook.
+---------------------------------------------------------------------------
+local hooks = { on = false, list = {}, paths = {}, counts = {}, lastLine = {} }
+local SIMPLE = { BoolProperty = true, ByteProperty = true, EnumProperty = true, IntProperty = true,
+                 Int64Property = true, FloatProperty = true, DoubleProperty = true, NameProperty = true,
+                 StrProperty = true, TextProperty = true, ObjectProperty = true, ClassProperty = true }
+
+local function fmtArgs(spec, args)
+    local out = {}
+    for i = 1, #args do
+        local p = spec.params[i]
+        local name = p and p.name or ("arg" .. i)
+        if p and SIMPLE[p.type] then
+            out[#out + 1] = name .. "=" .. fmtValue(safe(function() return args[i]:get() end))
+        else
+            out[#out + 1] = name .. "=<" .. (p and p.type or "?") .. ">"
+        end
+    end
+    return table.concat(out, ", ")
+end
+
+local function onCall(spec, ctx, args)
+    hooks.counts[spec.label] = (hooks.counts[spec.label] or 0) + 1
+    if not hooks.on then return end
+    local self = safe(function() return ctx:get() end)
+    local who = valid(self) and (shortName(self) .. pawnTag(self)) or "?"
+    local line = spec.label .. "(" .. fmtArgs(spec, args) .. ")"
+    local key = who .. "|" .. spec.label
+    local now = os.clock()
+    local prev = hooks.lastLine[key]
+    if prev and prev.line == line and (now - prev.t) < cfg.hookDedupSeconds then return end
+    hooks.lastLine[key] = { line = line, t = now }
+    log("CALL     %-30s %s", who, line)
+end
+
+local function hookFunction(path, label, params)
+    if hooks.paths[path] then return end
+    if #hooks.list >= cfg.maxHooks then return end
+    hooks.paths[path] = true
+    local spec = { label = label, params = params }
+    local ok, pre, post = pcall(RegisterHook, path, function(ctx, ...)
+        local args = { ... }
+        local ok2, e2 = pcall(onCall, spec, ctx, args)
+        if not ok2 then log("HOOK error %s: %s", label, tostring(e2)) end
+    end)
+    if ok then
+        hooks.list[#hooks.list + 1] = { path = path, pre = pre, post = post }
+        if cfg.logHookInstall then log("HOOK +  %s", path) end
+    else
+        log("HOOK x  %s : %s", path, tostring(pre))
+    end
+end
+
+local function paramsOf(f)
+    local ps = {}
+    for _, p in ipairs(funcParams(f)) do
+        if isLocalVar(p.name) then break end
+        ps[#ps + 1] = p
+    end
+    return ps
+end
+
+local hookedClasses = {}
+local function hookBlueprintFunctions(obj, patterns)
+    if not valid(obj) then return end
+    for _, l in ipairs(classChain(obj)) do
+        if STOP[l.name] then break end
+        if isBp(l.name) and not hookedClasses[l.name] then
+            hookedClasses[l.name] = true
+            local clsPath = objPath(l.cls)
+            local funcs = {}
+            safe(function() l.cls:ForEachFunction(function(f) funcs[#funcs + 1] = f end) end)
+            for _, f in ipairs(funcs) do
+                local fname = shortName(f)
+                if matchAny(fname, patterns) and not matchAny(fname, cfg.hookExclude) then
+                    hookFunction(clsPath .. ":" .. fname, l.name .. ":" .. fname, paramsOf(f))
+                end
+            end
+        end
+    end
+end
+
+local function registerHooks()
+    hookedClasses = {}
+    -- menu-like widgets first (pause menu, challenges page...): button clicks
+    for _, w in ipairs(allWidgets()) do
+        if matchAny(className(w), cfg.uiClassPatterns) then hookBlueprintFunctions(w, cfg.uiHookPatterns) end
+    end
+    -- mission flow and stats
+    hookBlueprintFunctions(findFirst("GameModeBase"), cfg.gameHookPatterns)
+    hookBlueprintFunctions(findFirst("GameStateBase"), cfg.gameHookPatterns)
+    for _, c in ipairs(findAll("PlayerController")) do hookBlueprintFunctions(c, cfg.gameHookPatterns) end
+    for _, p in ipairs(findAll(cfg.playerBaseClass)) do hookBlueprintFunctions(p, cfg.gameHookPatterns) end
+    hookBlueprintFunctions(findFirst(cfg.gameInstanceClass), cfg.gameHookPatterns)
+    log("HOOKS installed: %d (max %d)", #hooks.list, cfg.maxHooks)
+end
+
+local function unregisterHooks()
+    local n = 0
+    for _, h in ipairs(hooks.list) do
+        local ok = pcall(UnregisterHook, h.path, h.pre, h.post)
+        if ok then n = n + 1 else log("UNHOOK x  %s", h.path) end
+    end
+    log("HOOKS removed: %d / %d", n, #hooks.list)
+    hooks.list, hooks.paths = {}, {}
+end
+
+local function toggleHooks()
+    hooks.on = not hooks.on
+    hooks.lastLine = {}
+    if hooks.on then
+        registerHooks()
+        log("HOOKS: ON - turn them OFF (%s+%s) before leaving the mission", cfg.modifier or "", cfg.keys.hooks)
+    else
+        unregisterHooks()
+        log("HOOKS: OFF")
+    end
+end
+
+---------------------------------------------------------------------------
+-- Alt+F2 summary / Alt+F3 marker
+---------------------------------------------------------------------------
+local function summary()
+    local rows = {}
+    for name, n in pairs(hooks.counts) do rows[#rows + 1] = { name = name, n = n } end
+    table.sort(rows, function(x, y) return x.n > y.n end)
+    log("-------- CALL SUMMARY (%d functions) --------", #rows)
+    for _, r in ipairs(rows) do log("  %10d  %s", r.n, r.name) end
+    table.sort(classOrder)
+    log("  widget classes seen by the monitor (%d): %s", #classOrder,
+        #classOrder > 0 and table.concat(classOrder, ", ") or "-")
+    log("---------------------------------------------")
+end
+
+local markerN = 0
+local function marker()
+    markerN = markerN + 1
+    log("######## MARKER %d ########", markerN)
+end
+
+---------------------------------------------------------------------------
+-- Keys
+---------------------------------------------------------------------------
+local function bind(keyName, fn, label)
+    local k = Key and Key[keyName]
+    if not k then log("Unknown key '%s' for %s", tostring(keyName), label) return end
+    local cb = function()
+        ExecuteInGameThread(function()
+            local ok, err = pcall(fn)
+            if not ok then log("ERROR %s: %s", label, tostring(err)) end
+        end)
+    end
+    local mod = cfg.modifier and ModifierKey and ModifierKey[cfg.modifier]
+    local ok, err
+    if mod then ok, err = pcall(RegisterKeyBind, k, { mod }, cb)
+    else ok, err = pcall(RegisterKeyBind, k, cb) end
+    if not ok then log("Could not bind %s: %s", label, tostring(err)) end
+end
+
+local prefix = cfg.modifier and (cfg.modifier .. "+") or ""
+log("%s v%s loaded (READ-ONLY). Log: %s", MOD, VERSION, LOG_PATH)
+log("Keys: %s%s UI scan | %s%s stats | %s%s monitor | %s%s hooks | %s%s marker | %s%s summary",
+    prefix, cfg.keys.ui, prefix, cfg.keys.stats, prefix, cfg.keys.monitor, prefix, cfg.keys.hooks,
+    prefix, cfg.keys.marker, prefix, cfg.keys.summary)
+
+bind(cfg.keys.ui, scanUI, "UI scan")
+bind(cfg.keys.stats, scanStats, "stats scan")
+bind(cfg.keys.monitor, toggleMonitor, "monitor")
+bind(cfg.keys.hooks, toggleHooks, "hooks")
+bind(cfg.keys.marker, marker, "marker")
+bind(cfg.keys.summary, summary, "summary")

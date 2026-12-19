@@ -1,0 +1,9 @@
+# Mod and diagnostic logs
+*.log
+
+# Player progress written by the mod (points, unlocked skills - not versioned)
+mods/SkillTree/settings.txt
+mods/SkillTree/skills.txt
+
+# Release archives (uploaded to GitHub Releases, not versioned)
+release/
