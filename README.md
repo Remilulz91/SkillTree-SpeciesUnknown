@@ -74,6 +74,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.2.4** — transitions copied from the game (measured with SkillTreeDiag v0.4 on Challenges and
+  Tutorials): a pure opacity fade, no movement — out 0.15 s, pause 0.05 s, in 0.15 s, linear
+  (`animOutSeconds`, `animDelaySeconds`, `animInSeconds`).
 - **0.2.3** — page transitions like the game's, both ways (~0.6 s): the page you leave fades out
   (`animOutSeconds`, 0.25 s), then the next one fades in with a short slide (`animInSeconds`,
   0.35 s). The game's own FadeIn, played whole on the way back, took ~3 s: no longer used.

@@ -15,8 +15,9 @@ default("hookRetrySeconds", 3)
 default("gamepadNav", true)
 default("pageMargins", { 110, 60, 110, 50 })   -- left, top, right, bottom (like the game's pages)
 default("pageAnimation", true)
-default("animOutSeconds", 0.25)   -- page left: fade out
-default("animInSeconds", 0.35)    -- page shown: fade in + slide
+default("animOutSeconds", 0.15)   -- page left: fade out (the game's value)
+default("animDelaySeconds", 0.05) -- pause between both (the menu's interDelay)
+default("animInSeconds", 0.15)    -- page shown: fade in (the game's value)
 
 ---------------------------------------------------------------------------
 -- Logging (SkillTree.log next to the mod, rewritten at every launch)

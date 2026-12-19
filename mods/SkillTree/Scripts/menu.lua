@@ -42,8 +42,10 @@
 --
 -- v0.2.2: the page fills the screen like the game's own pages (CHALLENGES, TUTORIALS): the
 -- overlay slot fills, with margins (pageMargins); title on the left like theirs.
--- v0.2.3: transitions both ways like the game's (~0.6 s): the page left fades out, the next one
--- fades in with a short slide (the game's own FadeIn played whole took ~3 s: not used).
+-- v0.2.3: transitions both ways like the game's: the page left fades out, the next one fades in.
+-- v0.2.4 (measured by SkillTreeDiag v0.4 on CHALLENGES / TUTORIALS): the game only fades the
+-- page's opacity, no movement: out 0.15 s linear, interDelay 0.05 s, in 0.15 s linear (its
+-- FadeIn / FadeOut animations last 1 s but _LaunchSwitchPage plays them over 0.15 s).
 --
 -- Nothing is kept across frames: pages and our widgets are found again through their path.
 ---------------------------------------------------------------------------
@@ -189,7 +191,7 @@ function tween(st, en, from, to, seconds, slide, onDone)
             if finished or st.animGen ~= gen then return end
             local x = live(en)
             local t = seconds > 0 and math.min(1.0, (os.clock() - t0) / seconds) or 1.0
-            local e = 1 - (1 - t) * (1 - t)   -- ease out
+            local e = t   -- v0.2.4: linear, like the game's page fades
             if x then
                 pcall(function() x:SetRenderOpacity(from + (to - from) * e) end)
                 if slide then pcall(function() x:SetRenderTranslation({ X = 0.0, Y = slide * (1 - e) }) end) end
@@ -448,7 +450,12 @@ function openPanel(page)
         if s2 then s2:SetVisibility(VIS_COLLAPSED) end
         setOpacity(st.sw, 1.0)
         if p2 then p2:SetVisibility(VIS_SELF_HIT_INVISIBLE) end
-        if cfg.pageAnimation then tween(st, st.panel, 0.0, 1.0, cfg.animInSeconds, 24, nil) end
+        if cfg.pageAnimation then
+            setOpacity(st.panel, 0.0)
+            tween(st, st.panel, 0.0, 0.0, cfg.animDelaySeconds, nil, function()
+                tween(st, st.panel, 0.0, 1.0, cfg.animInSeconds, nil, nil)
+            end)
+        end
     end
     if cfg.pageAnimation then tween(st, st.sw, 1.0, 0.0, cfg.animOutSeconds, nil, show) else show() end
     if cfg.gamepadNav then
@@ -497,7 +504,10 @@ function closePanel(page, why)
         -- v0.2.3: our page fades out, then the menu fades in (instead of the game's 3 s FadeIn)
         tween(st, st.panel, 1.0, 0.0, cfg.animOutSeconds, nil, function()
             back()
-            tween(st, st.sw, 0.0, 1.0, cfg.animInSeconds, 24, nil)
+            setOpacity(st.sw, 0.0)
+            tween(st, st.sw, 0.0, 0.0, cfg.animDelaySeconds, nil, function()
+                tween(st, st.sw, 0.0, 1.0, cfg.animInSeconds, nil, nil)
+            end)
             local pg = safe(function() return StaticFindObject(key) end)
             if valid(pg) then pcall(function() pg:GiveBackFocusButtonMenuPause() end) end
         end)
