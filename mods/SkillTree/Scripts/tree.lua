@@ -136,7 +136,9 @@ function buildTree(menu, page, col, st)
                 st.nodes[s.key] = entry(btn)
                 ST.ours[fullName(btn)] = { role = "node", page = pageKey(page), skill = s.key }
                 buttons[#buttons + 1] = readProp(btn, "WanaCross_Button")
-                if valid(chall) then copyProps(readProp(chall, "WanaCross_Button"), readProp(btn, "WanaCross_Button"), WANA_BLOCKS) end
+                -- v0.2.1: no blocked direction (the menu buttons block "right": columns unreachable)
+                local wb = readProp(btn, "WanaCross_Button")
+                for _, n in ipairs(WANA_BLOCKS) do pcall(function() wb[n] = false end) end
             end
         end
         addTo(cols, c, { pad = { Left = TREE.columnGap, Top = 0, Right = TREE.columnGap, Bottom = 0 }, v = 1 })

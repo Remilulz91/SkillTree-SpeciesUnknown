@@ -73,6 +73,10 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.2.1** — gamepad: the skills no longer copy the menu buttons' blocked "right" direction, so
+  the columns can be crossed. Like the Challenges page, no Back button any more but the game's
+  footer indicators (B BACK / A SELECT on a gamepad, keys on a keyboard, clickable); gamepad B
+  and Backspace close the page. The gamepad starts on the first skill.
 - **0.2.0** — the tree on the Skills page: Crew (Survival, Combat, Mobility) and Host (Stamina)
   side by side with a separator, the points line, every skill as a game menu button (mouse and
   gamepad), owned / next / locked looks, and the selected skill's details (effect, who gets it,

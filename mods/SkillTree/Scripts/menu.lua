@@ -33,6 +33,13 @@
 -- whose look is copied from the CHALLENGES page, added to the overlay that holds the menu's
 -- pages. Opening it collapses the game's pages, BACK (or closing the menu) brings them back.
 --
+-- v0.2.1: like the CHALLENGES page, no BACK button but the game's footer indicators
+-- (WBP_InputIndicator_C copied from the CHALLENGES page: "B BACK" / "A SELECT" on a gamepad,
+-- the keys on a keyboard, clickable). The page closes on the indicator's own trigger (its
+-- functions are hooked by name: ...Triggered / Clicked / Pressed) and on the gamepad B key /
+-- Backspace seen by the menu's WanaCross interactor (InputAnyKeyPressed). If the indicators
+-- cannot be made, the BACK button of v0.1 comes back.
+--
 -- Nothing is kept across frames: pages and our widgets are found again through their path.
 ---------------------------------------------------------------------------
 
@@ -331,7 +338,6 @@ function buildPanel(page, menu, st)
     local body = cloneText(readProp(cp, "TxtReturnLobbyCompleted"), tree)
     local down = cloneImage(readProp(cp, "ImgSeparatorDown"), tree)
     local chall = readProp(page, "WBP_MainButtonChallenges")
-    local back = newMenuButton(menu, chall, L(TEXT.back))
 
     if title then
         setText(title, L(TEXT.title))
@@ -351,6 +357,11 @@ function buildPanel(page, menu, st)
             size = { Value = 1.0, SizeRule = 1 }, h = ALIGN_CENTER, v = ALIGN_CENTER })   -- fills the middle
     end
     if down then applySlot(col:AddChild(down), readSlot(readProp(cp, "ImgSeparatorDown"))) end
+    -- v0.2.1: the CHALLENGES page's footer (B BACK / A SELECT), else a BACK button
+    local okF, footer = pcall(buildFooter, menu, page, cp, col, st)
+    if not okF then logErr("footer", footer) footer = nil end
+    local back = nil
+    if not footer then back = newMenuButton(menu, chall, L(TEXT.back)) end
     if back then
         applySlot(col:AddChild(back), { pad = { Left = 0, Top = 12, Right = 0, Bottom = 12 }, h = ALIGN_CENTER })
         pcall(function() menu:RegisterDynWidget(back.WanaCross_Button) end)
@@ -364,7 +375,8 @@ function buildPanel(page, menu, st)
         pcall(function() slot:SetVerticalAlignment(ALIGN_CENTER) end)
     end
     root:SetVisibility(VIS_COLLAPSED)
-    st.panel, st.back = entry(root), back and entry(back) or nil
+    st.panel = entry(root)
+    if back then st.back = entry(back) end
     st.title, st.body = title and entry(title) or nil, body and entry(body) or nil
     log("MENU: Skills page built (%.0f x %.0f, look copied from the Challenges page%s)", w, h,
         valid(src) and "" or " - NOT FOUND, plain look")
@@ -390,15 +402,26 @@ function openPanel(page)
     sw:SetVisibility(VIS_COLLAPSED)
     panel:SetVisibility(VIS_SELF_HIT_INVISIBLE)
     st.open = true
-    if back and cfg.gamepadNav then
-        local list = { readProp(back, "WanaCross_Button") }
+    if cfg.gamepadNav then
+        local list = { back and readProp(back, "WanaCross_Button") or nil }
+        for _, en in ipairs(st.indicators or {}) do
+            local ind = live(en)
+            if ind then
+                list[#list + 1] = ind
+                local a = readProp(ind, "WanaCross_Action")
+                if valid(a) then list[#list + 1] = a end
+            end
+        end
         for _, en in pairs(st.nodes or {}) do
             local b = live(en)
             if b then list[#list + 1] = readProp(b, "WanaCross_Button") end
         end
         wanaRegister(menu, list, "on the Skills page")
+        -- focus: the first skill (the gamepad starts in the tree), else BACK
         local inter = readProp(menu, "widgetInteractor")
-        pcall(function() inter:ForceFocus(back.WanaCross_Button, 0) end)
+        local first = live(st.nodes and st.nodes[BRANCHES[1].skills[1].key])
+        local target = first and readProp(first, "WanaCross_Button") or (back and readProp(back, "WanaCross_Button"))
+        if valid(target) then pcall(function() inter:ForceFocus(target, 0) end) end
     end
     log("MENU: Skills page opened")
 end
@@ -446,6 +469,128 @@ function onButtonClick(ctx)
             else closePanel(page, "back") end
         end, 25)
     end)
+end
+
+---------------------------------------------------------------------------
+-- v0.2.1: footer like the CHALLENGES page (game's input indicators)
+---------------------------------------------------------------------------
+NO_COPY = { ObjectProperty = true, ClassProperty = true, SoftObjectProperty = true, SoftClassProperty = true,
+            MulticastInlineDelegateProperty = true, MulticastSparseDelegateProperty = true,
+            DelegateProperty = true, ArrayProperty = true, MapProperty = true, SetProperty = true,
+            InterfaceProperty = true, WeakObjectProperty = true }
+
+-- every simple / struct value of the Blueprint levels of src copied to dst (same class)
+function copyBlueprintValues(src, dst)
+    local c = safe(function() return src:GetClass() end)
+    local guard, n = 0, 0
+    while valid(c) and guard < 8 do
+        local cn = shortName(c)
+        if cn:sub(-2) ~= "_C" then break end
+        safe(function()
+            c:ForEachProperty(function(p)
+                local pn = shortName(p)
+                local pt = safe(function() return p:GetClass():GetFName():ToString() end) or "?"
+                if not NO_COPY[pt] and pn ~= "UberGraphFrame" then
+                    if pcall(function() dst[pn] = src[pn] end) then n = n + 1 end
+                end
+            end)
+        end)
+        local cur = c
+        c = safe(function() return cur:GetSuperStruct() end)
+        guard = guard + 1
+    end
+    return n
+end
+
+function newIndicator(menu, src)
+    local cls = safe(function() return src:GetClass() end)
+    local wbl = safe(function() return StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary") end)
+    local pc = safe(function() return menu:GetOwningPlayer() end) or localController()
+    if not valid(cls) or not valid(wbl) or not valid(pc) then return nil end
+    local ind = safe(function() return wbl:Create(menu, cls, pc) end)
+    if not valid(ind) then return nil end
+    local n = copyBlueprintValues(src, ind)
+    pcall(function() ind:PreConstruct(false) end)
+    dlog("FOOTER: %s copied (%d values)", shortName(src), n)
+    return ind
+end
+
+-- hooks on the indicator class: its own trigger / click functions (names read at run time)
+function hookIndicatorClass(ind)
+    if ST.hooks.indicator then return end
+    local cls = safe(function() return ind:GetClass() end)
+    local path = valid(cls) and (fullName(cls) or ""):gsub("^%S+%s+", "") or nil
+    if not path then return end
+    local names = {}
+    safe(function()
+        cls:ForEachFunction(function(f)
+            local fn = shortName(f)
+            local l = fn:lower()
+            if (l:find("triggered") or l:find("clicked") or l:find("pressed"))
+                and not l:find("delegatesignature") and not l:find("ubergraph") then
+                if pcall(RegisterHook, path .. ":" .. fn, onButtonClick) then names[#names + 1] = fn end
+            end
+        end)
+    end)
+    ST.hooks.indicator = true
+    log("FOOTER: %d indicator hook(s): %s", #names, #names > 0 and table.concat(names, ", ") or "none (B key only)")
+end
+
+-- gamepad B / Backspace while our page is open (seen by the menu's WanaCross interactor)
+BACK_KEYS = { Gamepad_FaceButton_Right = true, BackSpace = true }
+function hookBackKey(menu)
+    if ST.hooks.key then return end
+    local inter = readProp(menu, "widgetInteractor")
+    local cls = valid(inter) and safe(function() return inter:GetClass() end) or nil
+    local path = valid(cls) and (fullName(cls) or ""):gsub("^%S+%s+", "") or nil
+    if not path then return end
+    local ok, err = pcall(RegisterHook, path .. ":InputAnyKeyPressed", function(ctx, key)
+        local openKey = nil
+        for k, st in pairs(ST.pages) do if st.open then openKey = k end end
+        if not openKey then return end
+        local name = safe(function() return key:get().KeyName:ToString() end)
+        dlog("FOOTER: key %s", tostring(name))
+        if not BACK_KEYS[name or ""] then return end
+        ExecuteInGameThread(function()
+            local page = safe(function() return StaticFindObject(openKey) end)
+            if valid(page) then timed("back key", function() closePanel(page, "back key " .. name) end, 25) end
+        end)
+    end)
+    ST.hooks.key = ok
+    log(ok and "FOOTER: back key hook in (gamepad B, Backspace)" or "FOOTER: back key hook failed: %s", tostring(err))
+end
+
+function buildFooter(menu, page, cp, col, st)
+    local tree = readProp(menu, "WidgetTree")
+    local srcBack = readProp(cp, "WBP_InputIndicatorBack")
+    local srcSelect = readProp(cp, "WBP_InputIndicatorSelect")
+    if not valid(srcBack) then logOnce("noind", "FOOTER: Challenges footer not found: BACK button instead") return nil end
+    local border = construct("Border", tree)
+    local hb = construct("HorizontalBox", tree)
+    if not border or not hb then return nil end
+    local srcBorder = readProp(cp, "BorderFooter")
+    if valid(srcBorder) then copyProps(srcBorder, border, BORDER_LOOK) end
+    border:AddChild(hb)
+    st.indicators = {}
+    local back = newIndicator(menu, srcBack)
+    if not back then logOnce("noind2", "FOOTER: indicator not created: BACK button instead") return nil end
+    applySlot(hb:AddChild(back), readSlot(srcBack))
+    ST.ours[fullName(back)] = { role = "back", page = pageKey(page) }
+    st.indicators[#st.indicators + 1] = entry(back)
+    if valid(srcSelect) then
+        local sel = newIndicator(menu, srcSelect)
+        if sel then
+            applySlot(hb:AddChild(sel), readSlot(srcSelect))
+            st.indicators[#st.indicators + 1] = entry(sel)
+        end
+    end
+    -- the footer row: right-aligned like the CHALLENGES page (EHorizontalAlignment Right = 3)
+    applySlot(col:AddChild(border), { pad = { Left = 20, Top = 10, Right = 20, Bottom = 10 }, h = ALIGN_FILL })
+    pcall(function() border:SetHorizontalAlignment(3) end)
+    hookIndicatorClass(back)
+    hookBackKey(menu)
+    log("FOOTER: Challenges footer copied (%d indicator(s))", #st.indicators)
+    return border
 end
 
 function tryHooks()
