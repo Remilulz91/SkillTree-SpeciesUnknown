@@ -1,0 +1,157 @@
+-- SkillTree / effects.lua - what the skills do in a mission (v0.4: Survival branch).
+--
+-- Only the host's game applies the crew bonuses: it owns every player's health, and the game
+-- sends the values to the other players (who need no mod). In a friend's game, his tree applies
+-- and yours does nothing.
+--
+-- Event-driven: the game tells us when a mission character is created (NotifyOnNewObject); the
+-- bonus is applied 2 s later (the game sets the character up first) and checked again 5 s later.
+-- No loop over the world's objects.
+--
+-- v0.4.0
+--   Max HP +10 / +10 : MaxHealth of every crew member's character (and Health, when full)
+--   Damage taken -5% : not applied yet. The damage path is traced (traceDamage) to find the
+--                      function that takes the damage on the host, then it will be cut there.
+
+EFFECTS = { pawns = {}, traceHooked = false }
+
+CHARACTER_CLASS = "/Game/Blueprints/Player/BP_Character.BP_Character_C"
+PARENT_CLASS = "/Game/Blueprints/Player/BP_ParentCharacter.BP_ParentCharacter_C"
+
+-- bonuses of the unlocked skills (host's tree)
+function bonusHealth()
+    local n = 0
+    if SK.owned.hp1 then n = n + 10 end
+    if SK.owned.hp2 then n = n + 10 end
+    return n
+end
+
+function damageCut()
+    local n = 0
+    if SK.owned.armor1 then n = n + 0.05 end
+    if SK.owned.armor2 then n = n + 0.05 end
+    return n
+end
+
+local function num(v) return type(v) == "number" and v or nil end
+
+---------------------------------------------------------------------------
+-- Max HP
+---------------------------------------------------------------------------
+local function applyHealth(pawn, st)
+    local bonus = bonusHealth()
+    local maxH = num(readProp(pawn, "MaxHealth"))
+    local hp = num(readProp(pawn, "Health"))
+    if not maxH or not hp then log("EFFECTS: %s health unreadable", shortName(pawn)) return end
+    if not st.base then st.base = maxH end
+    local want = st.base + bonus
+    if math.abs(maxH - want) < 0.01 then return false end
+    local full = hp >= maxH - 0.01
+    pcall(function() pawn.MaxHealth = want end)
+    if full then pcall(function() pawn.Health = want end) end
+    pcall(function() pawn:OnRep_Health() end)
+    log("EFFECTS: %s MaxHealth %.0f -> %.0f (+%d), Health %.0f -> %.0f",
+        shortName(pawn), maxH, num(readProp(pawn, "MaxHealth")) or -1, bonus, hp, num(readProp(pawn, "Health")) or -1)
+    return true
+end
+
+local function applyAll(e, why)
+    local pawn = live(e)
+    if not pawn then return end
+    if className(pawn) ~= "BP_Character_C" then return end
+    if safe(function() return pawn:HasAuthority() end) ~= true then
+        dlog("EFFECTS: %s not ours (another player hosts): nothing applied", shortName(pawn))
+        return
+    end
+    local st = EFFECTS.pawns[e.path]
+    if not st then st = {} EFFECTS.pawns[e.path] = st end
+    if bonusHealth() > 0 then
+        local changed = applyHealth(pawn, st)
+        if changed and why == "check" then log("EFFECTS: the game had reset MaxHealth: applied again") end
+    end
+    if why == "spawn" then hookDamageTrace() end
+end
+
+function onCharacterCreated(obj)
+    local e = entry(obj)
+    if not e or (e.path or ""):find("Default__", 1, true) then return end
+    ExecuteWithDelay(2000, function()
+        ExecuteInGameThread(function() timed("effects", function() applyAll(e, "spawn") end) end)
+    end)
+    ExecuteWithDelay(7000, function()
+        ExecuteInGameThread(function() timed("effects", function() applyAll(e, "check") end) end)
+    end)
+end
+
+---------------------------------------------------------------------------
+-- Damage trace (v0.4.0, traceDamage): which functions run on the host when a player is hit,
+-- with their damage value and the health before -> after (read on the next frame)
+---------------------------------------------------------------------------
+local TRACE = {
+    { PARENT_CLASS, "ReceiveAnyDamage" },
+    { PARENT_CLASS, "ReceivePointDamage" },
+    { PARENT_CLASS, "ReceiveRadialDamage" },
+    { PARENT_CLASS, "CheckDamage" },
+    { PARENT_CLASS, "CheckDamageType" },
+    { PARENT_CLASS, "CheckDamageTypeMultiplier" },
+    { PARENT_CLASS, "HitDamageFromMonster" },
+    { PARENT_CLASS, "HitDamageFromPlayer" },
+    { PARENT_CLASS, "BPI_DamageSpecial_SetDamage" },
+    { PARENT_CLASS, "GetDamageEvent" },
+    { PARENT_CLASS, "HealthHandle" },
+    { CHARACTER_CLASS, "HitDamageFromMonster" },
+    { CHARACTER_CLASS, "GetDamageEvent" },
+    { CHARACTER_CLASS, "GetDamage" },
+    { CHARACTER_CLASS, "HealthHandle" },
+}
+
+local function paramText(p)
+    local v = safe(function() return p:get() end)
+    if type(v) == "number" then return string.format("%.2f", v) end
+    if type(v) == "boolean" then return tostring(v) end
+    if type(v) == "userdata" then
+        if safe(function() return v.GetFullName ~= nil end) then return valid(v) and shortName(v) or "None" end
+        return "{}"
+    end
+    return tostring(v)
+end
+
+function hookDamageTrace()
+    if EFFECTS.traceHooked or not cfg.traceDamage then return end
+    EFFECTS.traceHooked = true
+    local ok = 0
+    for _, t in ipairs(TRACE) do
+        local cls, fname = t[1], t[2]
+        local short = (cls:match("%.([%w_]+)$") or cls) .. ":" .. fname
+        local done = pcall(RegisterHook, cls .. ":" .. fname, function(ctx, ...)
+            local self = safe(function() return ctx:get() end)
+            if not valid(self) then return end
+            local args = {}
+            for i, p in ipairs({ ... }) do
+                if i > 4 then break end
+                args[#args + 1] = paramText(p)
+            end
+            local hp = num(readProp(self, "Health"))
+            local e = entry(self)
+            local auth = safe(function() return self:HasAuthority() end)
+            ExecuteInGameThread(function()
+                local o = live(e)
+                local after = o and num(readProp(o, "Health")) or nil
+                log("DAMAGE %s (%s) %s on %s: Health %s -> %s", short, table.concat(args, ", "),
+                    auth and "host" or "client", shortName(self) or "?",
+                    hp and string.format("%.1f", hp) or "?", after and string.format("%.1f", after) or "?")
+            end)
+        end)
+        if done then ok = ok + 1 end
+    end
+    log("EFFECTS: damage trace in (%d / %d functions)", ok, #TRACE)
+end
+
+---------------------------------------------------------------------------
+-- Start: the game tells us of every new mission character
+---------------------------------------------------------------------------
+local okNotify, errNotify = pcall(NotifyOnNewObject, CHARACTER_CLASS, function(obj)
+    onCharacterCreated(obj)
+end)
+log(okNotify and "EFFECTS: watching mission characters (Survival: max HP)" or "EFFECTS: watch failed: %s",
+    tostring(errNotify))

@@ -88,6 +88,10 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.4.0** — first effects: Survival's Max HP +10 / +20 on every crew member's mission
+  character, applied by the host's game only (2 s after the character appears, checked again
+  5 s later). Damage taken -5% is not applied yet: `traceDamage` logs the damage path to find
+  where to cut it.
 - **0.3.4** — a mission counts when it ends with the contract's objective (AccomplishedType =
   Contract.ContractType): a capture where the specimen is killed gives no point. `missionDump`
   is off by default.
