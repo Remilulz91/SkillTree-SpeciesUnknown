@@ -16,6 +16,10 @@
 --   frost explosion), after the game's own multipliers. The Damage parameter is lowered before
 --   the function runs; if the game ignores it, the missing health is given back on the next
 --   frame instead (logged once as "refund mode").
+-- v0.5.0
+--   Speed +4% / +4% : SpeedMultiplier of every crew member's character (1 in the game, only its
+--   QA debug changes it), replicated with OnRep_SpeedMultiplier so each player's own game moves
+--   him at the new speed too. The walk speed it gives (CheckWalkSpeed) is logged to verify.
 
 EFFECTS = { pawns = {}, traceHooked = false, armorHooked = false, armorMode = "param", armorChecks = 0 }
 
@@ -37,7 +41,46 @@ function damageCut()
     return n
 end
 
+function bonusSpeed()
+    local n = 0
+    if SK.owned.speed1 then n = n + 0.04 end
+    if SK.owned.speed2 then n = n + 0.04 end
+    return n
+end
+
 local function num(v) return type(v) == "number" and v or nil end
+
+---------------------------------------------------------------------------
+-- Speed
+---------------------------------------------------------------------------
+local function moveText(pawn)
+    local mv = readProp(pawn, "CharacterMovement")
+    local maxW = valid(mv) and num(readProp(mv, "MaxWalkSpeed")) or nil
+    local desired = num(readProp(pawn, "DesiredWalkSpeed"))
+    return string.format("MaxWalkSpeed %s, DesiredWalkSpeed %s",
+        maxW and string.format("%.1f", maxW) or "?", desired and string.format("%.1f", desired) or "?")
+end
+
+local function applySpeed(pawn, st)
+    local bonus = bonusSpeed()
+    local cur = num(readProp(pawn, "SpeedMultiplier"))
+    if not cur then log("EFFECTS: %s SpeedMultiplier unreadable", shortName(pawn)) return false end
+    if not st.speedBase then st.speedBase = cur end
+    local want = st.speedBase * (1 + bonus)
+    if math.abs(cur - want) < 0.0001 then return false end
+    local before = moveText(pawn)
+    pcall(function() pawn.SpeedMultiplier = want end)
+    pcall(function() pawn:OnRep_SpeedMultiplier() end)
+    pcall(function() pawn:CheckWalkSpeed() end)
+    local e = entry(pawn)
+    ExecuteInGameThread(function()
+        local o = live(e)
+        log("EFFECTS: %s SpeedMultiplier %.2f -> %.2f (+%d%%): %s -> %s", shortName(pawn), cur,
+            num(o and readProp(o, "SpeedMultiplier")) or -1, math.floor(bonus * 100 + 0.5), before,
+            o and moveText(o) or "?")
+    end)
+    return true
+end
 
 ---------------------------------------------------------------------------
 -- Max HP
@@ -72,6 +115,10 @@ local function applyAll(e, why)
     if bonusHealth() > 0 then
         local changed = applyHealth(pawn, st)
         if changed and why == "check" then log("EFFECTS: the game had reset MaxHealth: applied again") end
+    end
+    if bonusSpeed() > 0 then
+        local changed = applySpeed(pawn, st)
+        if changed and why == "check" then log("EFFECTS: the game had reset SpeedMultiplier: applied again") end
     end
     if why == "spawn" then hookDamageTrace() hookArmor() end
 end
@@ -205,5 +252,5 @@ end
 local okNotify, errNotify = pcall(NotifyOnNewObject, CHARACTER_CLASS, function(obj)
     onCharacterCreated(obj)
 end)
-log(okNotify and "EFFECTS: watching mission characters (Survival: max HP, damage taken)" or "EFFECTS: watch failed: %s",
+log(okNotify and "EFFECTS: watching mission characters (max HP, damage taken, speed)" or "EFFECTS: watch failed: %s",
     tostring(errNotify))

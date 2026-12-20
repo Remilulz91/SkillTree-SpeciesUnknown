@@ -58,6 +58,13 @@ for 13 skills: you pick a specialisation. Respec in the lobby gives the points b
 - Tests: `testPoints = N` in `config.lua` adds N points (not saved), `resetSkills = true` starts
   every launch from nothing.
 
+## Known limits
+
+- **Damage taken -5% / -10%:** the game ignores a lowered damage value, so the mod gives the
+  cut part back right after the hit. A hit that kills is therefore not reduced: with 48 HP, a
+  50 damage hit kills even though 47.5 would have left the player alive. Only "just lethal"
+  hits are concerned; to look at again if players report it.
+
 ## Project layout
 
 ```
@@ -88,6 +95,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.5.0** — Speed +4% / +8%: SpeedMultiplier of every crew member's character (the game's
+  own replicated value, 1 outside its QA debug), applied by the host. Known limit noted for
+  damage taken.
 - **0.4.1** — Damage taken -5% / -10%: cut in the host's `CheckDamage`, the one function every
   hit goes through (zombies, specimen, explosions), with a health refund if the game ignores the
   lowered value. `traceDamage` off by default; the first 20 hits are logged ("ARMOR").
