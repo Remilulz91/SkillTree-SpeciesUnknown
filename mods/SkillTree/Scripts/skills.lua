@@ -77,14 +77,19 @@ for _, b in ipairs(BRANCHES) do
 end
 
 ---------------------------------------------------------------------------
--- State (v0.2: display only, nothing earned or bought yet; v0.3 loads skills.txt)
+-- State: earned points and unlocked skills (progress.lua loads / saves skills.txt)
 ---------------------------------------------------------------------------
 SK = { earned = 0, owned = {} }
+
+-- points available in all: earned (+ testPoints of config.lua, for tests), MAX_POINTS at most
+function totalPoints()
+    return math.min(SK.earned + math.max(0, tonumber(cfg.testPoints) or 0), MAX_POINTS)
+end
 
 function pointsLeft()
     local used = 0
     for _ in pairs(SK.owned) do used = used + 1 end
-    return math.max(0, math.min(SK.earned, MAX_POINTS) - used), used
+    return math.max(0, totalPoints() - used), used
 end
 
 -- "owned" | "available" (next in its branch, a point left) | "next" (next in its branch, no

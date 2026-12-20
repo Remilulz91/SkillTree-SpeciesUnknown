@@ -24,11 +24,12 @@ ROMAN = { "I", "II", "III", "IV" }
 -- follows any resolution / aspect ratio; buttons 80 high like TUTORIALS', font 22 like the menu's.
 TREE = {
     nodeHeight = 80, nodeFont = 22,
+    respecWidth = 300, respecHeight = 56, respecFont = 18,
     columnGap = 12, groupGap = 30, rowPad = 30,
     fontPoints = 24, fontGroup = 30, fontBranch = 24, fontNote = 18, fontInfo = 22, infoHeight = 120,
     lockedOpacity = 0.4,
 }
-TEXT.points  = { "Points: %d / %d  -  %d to spend", "Points : %d / %d  -  %d à dépenser" }
+TEXT.points  = { "Points earned: %d / %d  -  %d to spend", "Points gagnés : %d / %d  -  %d à dépenser" }
 TEXT.pick    = { "Select a skill to see what it does.",
                  "Sélectionnez une compétence pour voir ce qu'elle apporte." }
 TEXT.cost    = { "Cost: 1 point + %s U.Credits", "Coût : 1 point + %s U.Crédits" }
@@ -36,8 +37,8 @@ TEXT.forCrew = { "Whole crew", "Tout l'équipage" }
 TEXT.forHost = { "Host only", "Hôte uniquement" }
 TEXT.state = {
     owned     = { "Unlocked.", "Débloquée." },
-    available = { "Available: click again to unlock it (coming in the next version).",
-                  "Disponible : cliquez à nouveau pour la débloquer (prochaine version)." },
+    available = { "Available: click again to unlock it.",
+                  "Disponible : cliquez à nouveau pour la débloquer." },
     ["next"]  = { "No point left: points are earned by completing missions.",
                   "Plus de point : les points se gagnent en réussissant des missions." },
     locked    = { "Locked: unlock the skills above it first.",
@@ -106,10 +107,27 @@ function buildTree(menu, page, col, st)
     st.nodes, st.headers, st.widgets = {}, {}, {}
 
     -- points line
+    -- v0.3: points line + RESET button on its right
+    local prow = hbox(tree)
     local pts = newText(txtSrc, tree, "", TREE.fontPoints)
-    if pts then
-        addTo(col, pts, { pad = { Left = 0, Top = 8, Right = 0, Bottom = 8 }, h = ALIGN_CENTER })
+    if prow and pts then
+        addTo(col, prow, { pad = { Left = TREE.rowPad, Top = 8, Right = TREE.rowPad, Bottom = 8 }, h = ALIGN_FILL })
+        addTo(prow, pts, { size = { Value = 1.0, SizeRule = 1 }, h = ALIGN_CENTER, v = ALIGN_CENTER })
         st.pointsText = entry(pts)
+        local rbox = construct("SizeBox", tree)
+        local rb = newMenuButton(menu, chall, L(TEXT.respec))
+        if rbox and rb then
+            pcall(function() rbox:SetWidthOverride(TREE.respecWidth) end)
+            pcall(function() rbox:SetHeightOverride(TREE.respecHeight) end)
+            pcall(function() rb.FontSize = TREE.respecFont end)
+            for _, n in ipairs({ "Up Block", "Down Block", "Left Block", "Right Block" }) do pcall(function() rb[n] = false end) end
+            pcall(function() rb:PreConstruct(false) end)
+            setText(readProp(rb, "TxtMain"), L(TEXT.respec))
+            rbox:AddChild(rb)
+            addTo(prow, rbox, { h = 3, v = ALIGN_CENTER })
+            st.respec = entry(rb)
+            ST.ours[fullName(rb)] = { role = "respec", page = pageKey(page) }
+        end
     end
 
     -- the two groups side by side
@@ -215,8 +233,10 @@ end
 
 function refreshTree(st)
     if not st or not st.nodes then return end
-    local left, used = pointsLeft()
-    setText(live(st.pointsText), string.format(L(TEXT.points), used, MAX_POINTS, left))
+    local left = pointsLeft()
+    setText(live(st.pointsText), string.format(L(TEXT.points), totalPoints(), MAX_POINTS, left))
+    local rb = live(st.respec)
+    if rb then setText(readProp(rb, "TxtMain"), L(TEXT.respec)) end
     for _, h in ipairs(st.headers or {}) do setText(live(h.w), L(h.text)) end
     for key, en in pairs(st.nodes) do
         local b = live(en)
@@ -233,13 +253,29 @@ function refreshTree(st)
             pcall(function() b:SetRenderOpacity(state == "locked" and TREE.lockedOpacity or 1.0) end)
         end
     end
-    setText(live(st.info), st.selected and skillInfo(st.selected) or L(TEXT.pick))
+    local info = st.selected and skillInfo(st.selected) or L(TEXT.pick)
+    if st.msg then info = (st.selected and (info .. "\n") or "") .. st.msg end
+    setText(live(st.info), info)
 end
 
+-- v0.3: first click selects (details), a click on the selected skill buys it
 function selectSkill(page, key)
     local st = ST.pages[pageKey(page) or ""]
     if not st then return end
-    st.selected = key
+    st.confirmRespec = false
+    if st.selected == key then
+        st.msg = buySkill(page, key)
+    else
+        st.selected, st.msg = key, nil
+    end
     refreshTree(st)
-    dlog("TREE: %s selected (%s)", key, skillState(key))
+    dlog("TREE: %s clicked (%s)%s", key, skillState(key), st.msg and (" - " .. st.msg) or "")
+end
+
+function clickRespec(page)
+    local st = ST.pages[pageKey(page) or ""]
+    if not st then return end
+    st.selected = nil
+    st.msg = respec(page, st)
+    refreshTree(st)
 end

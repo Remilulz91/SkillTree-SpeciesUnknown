@@ -490,6 +490,8 @@ function openPanel(page)
             local b = live(en)
             if b then list[#list + 1] = readProp(b, "WanaCross_Button") end
         end
+        local rb = live(st.respec)
+        if rb then list[#list + 1] = readProp(rb, "WanaCross_Button") end
         wanaRegister(menu, list, "on the Skills page")
         -- focus: the first skill (the gamepad starts in the tree), else BACK
         local inter = readProp(menu, "widgetInteractor")
@@ -545,6 +547,7 @@ function onPageEvent(ctx, closeIt)
         if not page then return end
         timed("menu", function()
             ensureButton(page)
+            if hookGameState then pcall(hookGameState, page) end   -- progress.lua: mission end
             if closeIt then closePanel(page, "menu reopened") end
         end, 25)
     end)
@@ -560,6 +563,7 @@ function onButtonClick(ctx)
         timed(o.role, function()
             if o.role == "open" then openPanel(page)
             elseif o.role == "node" then selectSkill(page, o.skill)
+            elseif o.role == "respec" then clickRespec(page)
             else closePanel(page, "back") end
         end, 25)
     end)

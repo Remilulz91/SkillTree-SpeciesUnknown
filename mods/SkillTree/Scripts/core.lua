@@ -16,6 +16,8 @@ default("gamepadNav", true)
 default("pageMargins", { 0, 0, 0, 0 })   -- left, top, right, bottom: extra margins (the game's pages have none)
 default("pageAnimation", true)
 default("showWallet", true)   -- U.Credits wallet visible on the Skills page
+default("testPoints", 0)      -- extra points for tests (not saved)
+default("resetSkills", false) -- true: every launch starts with no point and no skill (tests)
 default("animOutSeconds", 0.15)   -- page left: fade out (the game's value)
 default("animDelaySeconds", 0.05) -- pause between both (the menu's interDelay)
 default("animInSeconds", 0.15)    -- page shown: fade in (the game's value)

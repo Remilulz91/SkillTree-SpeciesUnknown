@@ -10,8 +10,8 @@ next to **CHALLENGES**. Third mod of the series, after
 
 ## Status
 
-**In development — no release yet.** Current step: v0.2, the tree drawn on the **Skills** page
-(Escape menu, under *Challenges*), display only. Diagnostic: `mods/SkillTreeDiag` (read-only, v0.5).
+**In development — no release yet.** Current step: v0.3, points, purchases and respec on the
+**Skills** page (Escape menu, under *Challenges*). No effect in the game yet. Diagnostic: `mods/SkillTreeDiag` (read-only, v0.5).
 
 The mod's texts follow the game's language: French when the game is in French, English otherwise
 (read from the game's own *Challenges* button every time the menu opens; `language` in
@@ -45,6 +45,19 @@ for 13 skills: you pick a specialisation. Respec in the lobby gives the points b
 | Max HP +10 | Max ammo +15% | | Slide +10% |
 | Damage taken -5% | Damage +5% | | |
 
+## Points, purchases, save (0.3)
+
+- **1 point per successful mission** (the host's game: `FinishGame(Multi)` with a success), 8 at
+  most. A death / game over gives nothing.
+- **Unlocking**: in the lobby (aboard the ship), click a skill to see it, click it again to unlock
+  it: 1 point + its U.Credits, taken from the game's wallet (refused if the wallet does not go down).
+- **Reset points** (button next to the points): click twice; every skill becomes a point again,
+  the U.Credits are not refunded.
+- **Another player's game**: the tree is read-only (the host's tree applies).
+- Saved in `ue4ss\Mods\SkillTree\skills.txt`, never in the game's save.
+- Tests: `testPoints = N` in `config.lua` adds N points (not saved), `resetSkills = true` starts
+  every launch from nothing.
+
 ## Project layout
 
 ```
@@ -74,6 +87,11 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 ## Changelog
 
 _No release yet._ Development versions:
+
+- **0.3.0** — points, purchases, respec and save: 1 point per successful mission (host), skills
+  unlocked in the lobby for 1 point + U.Credits (the game's AddAndSave_MoneyMonunt, checked on
+  the wallet), Reset points button (points back, credits not refunded), read-only in another
+  player's game, `skills.txt`; `testPoints` / `resetSkills` for tests. No effect in the game yet.
 
 - **0.2.6** — `showWallet` option: the U.Credits wallet (top right) stays visible on the Skills page
   by default (skills cost U.Credits); `false` hides it like the game's other pages.

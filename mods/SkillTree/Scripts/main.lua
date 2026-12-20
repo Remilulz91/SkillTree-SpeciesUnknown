@@ -1,10 +1,11 @@
--- SkillTree v0.2.6 - Species: Unknown (UE4SS Lua)
+-- SkillTree v0.3.0 - Species: Unknown (UE4SS Lua)
 -- Author: Remilulz_91
 --
 -- A crew skill tree opened from a new SKILLS button in the Escape menu, under CHALLENGES.
 --
--- v0.2: the tree drawn on the page (crew branches | host branch), display only: points and
---       purchases come in v0.3, the effects in the game after that.
+-- v0.3: points (1 per successful mission, 8 at most), purchases in the lobby (1 point +
+--       U.Credits), respec, skills.txt save; the host's tree only. No effect in the game yet.
+-- v0.2: the tree drawn on the page (crew branches | host branch).
 -- v0.1 (step 2 of the roadmap): the button and an empty page.
 --   - The button is a new instance of the game's own menu button (WBP_MainButton_C), placed
 --     right under CHALLENGES in the pause menu's main page (WBP_PauseMenu_MainPage_C).
@@ -18,10 +19,10 @@
 -- The code is split into several files, loaded in this order into one shared environment
 -- (same layout as AlliedDefense): a name set at the top of a file is visible to the files
 -- loaded after it, and nothing leaks into other mods.
-local VERSION = "0.2.6"
+local VERSION = "0.3.0"
 local MOD = "SkillTree"
 
-local FILES = { "core", "skills", "menu", "tree" }
+local FILES = { "core", "skills", "menu", "progress", "tree" }
 local Env = setmetatable({ VERSION = VERSION, MOD = MOD }, { __index = _G })
 SKILL_TREE_ENV = Env   -- (each UE4SS mod has its own Lua state: only for tests / debugging)
 
