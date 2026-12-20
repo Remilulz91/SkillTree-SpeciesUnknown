@@ -11,13 +11,15 @@
 --   info: the selected skill (effect, who gets it, cost, state)
 --
 -- Every skill is a WBP_MainButton_C of the game (same look as the menu, mouse and gamepad),
--- registered with the menu's WanaCross navigation. Look of a skill: owned = filled button,
+-- registered with the menu's WanaCross navigation. Look of a skill (v0.3.1): owned = green tint
+-- (the game's "filledButton" style showed nothing different),
 -- next to buy = normal, locked = dimmed. A click selects the skill and shows its details
 -- (v0.3: a second click buys it).
 
 if not cfg.enabled then return end
 
 ROMAN = { "I", "II", "III", "IV" }
+WHITE = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
 -- v0.2.2: bigger, closer to the game's own pages
 -- v0.2.5 (measured with SkillTreeDiag v0.5 on CHALLENGES / TUTORIALS): no fixed width any more,
 -- the columns share the page width like the game's pages (Fill: crew 3/4, host 1/4) so the tree
@@ -244,12 +246,8 @@ function refreshTree(st)
             local e = SKILL_BY_KEY[key]
             setText(readProp(b, "TxtMain"), L(e.skill.label))
             local state = skillState(key)
-            local filled = state == "owned"
-            if readProp(b, "filledButton") ~= filled then
-                pcall(function() b.filledButton = filled end)
-                pcall(function() b:PreConstruct(false) end)
-                setText(readProp(b, "TxtMain"), L(e.skill.label))
-            end
+            local tint = state == "owned" and cfg.ownedColor or WHITE
+            pcall(function() b:SetColorAndOpacity(tint) end)
             pcall(function() b:SetRenderOpacity(state == "locked" and TREE.lockedOpacity or 1.0) end)
         end
     end

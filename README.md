@@ -88,6 +88,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.3.1** — an unlocked skill is tinted green (`ownedColor`; the game's "filled" button style
+  looked the same as the others). The B / Backspace hook ignores the game's keys once the menu
+  has been closed with the Skills page open.
 - **0.3.0** — points, purchases, respec and save: 1 point per successful mission (host), skills
   unlocked in the lobby for 1 point + U.Credits (the game's AddAndSave_MoneyMonunt, checked on
   the wallet), Reset points button (points back, credits not refunded), read-only in another
