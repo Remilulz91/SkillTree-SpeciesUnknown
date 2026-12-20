@@ -20,6 +20,9 @@
 --   Speed +4% / +4% : SpeedMultiplier of every crew member's character (1 in the game, only its
 --   QA debug changes it), replicated with OnRep_SpeedMultiplier so each player's own game moves
 --   him at the new speed too. The walk speed it gives (CheckWalkSpeed) is logged to verify.
+-- v0.5.1
+--   A green flash showed on screen ~2 s after landing: OnRep_SpeedMultiplier is no longer called
+--   on the host (cfg.speedOnRep, off), only CheckWalkSpeed. Walk speed logged 0.5 s later too.
 
 EFFECTS = { pawns = {}, traceHooked = false, armorHooked = false, armorMode = "param", armorChecks = 0 }
 
@@ -57,8 +60,11 @@ local function moveText(pawn)
     local mv = readProp(pawn, "CharacterMovement")
     local maxW = valid(mv) and num(readProp(mv, "MaxWalkSpeed")) or nil
     local desired = num(readProp(pawn, "DesiredWalkSpeed"))
-    return string.format("MaxWalkSpeed %s, DesiredWalkSpeed %s",
-        maxW and string.format("%.1f", maxW) or "?", desired and string.format("%.1f", desired) or "?")
+    local base = num(readProp(pawn, "BaseWalkSpeed"))
+    local wm = num(readProp(pawn, "WalkSpeedMultiplier"))
+    return string.format("MaxWalkSpeed %s, DesiredWalkSpeed %s (base %s x %s)",
+        maxW and string.format("%.1f", maxW) or "?", desired and string.format("%.1f", desired) or "?",
+        base and string.format("%.0f", base) or "?", wm and string.format("%.2f", wm) or "?")
 end
 
 local function applySpeed(pawn, st)
@@ -70,14 +76,17 @@ local function applySpeed(pawn, st)
     if math.abs(cur - want) < 0.0001 then return false end
     local before = moveText(pawn)
     pcall(function() pawn.SpeedMultiplier = want end)
-    pcall(function() pawn:OnRep_SpeedMultiplier() end)
-    pcall(function() pawn:CheckWalkSpeed() end)
+    if cfg.speedOnRep then pcall(function() pawn:OnRep_SpeedMultiplier() end) end
+    local okCheck = pcall(function() pawn:CheckWalkSpeed() end)
     local e = entry(pawn)
-    ExecuteInGameThread(function()
-        local o = live(e)
-        log("EFFECTS: %s SpeedMultiplier %.2f -> %.2f (+%d%%): %s -> %s", shortName(pawn), cur,
-            num(o and readProp(o, "SpeedMultiplier")) or -1, math.floor(bonus * 100 + 0.5), before,
-            o and moveText(o) or "?")
+    log("EFFECTS: %s SpeedMultiplier %.2f -> %.2f (+%d%%, OnRep %s, CheckWalkSpeed %s): before %s",
+        shortName(pawn), cur, num(readProp(pawn, "SpeedMultiplier")) or -1, math.floor(bonus * 100 + 0.5),
+        cfg.speedOnRep and "called" or "not called", okCheck and "ok" or "failed", before)
+    ExecuteWithDelay(500, function()
+        ExecuteInGameThread(function()
+            local o = live(e)
+            log("EFFECTS: %s speed 0.5 s later: %s", shortName(pawn), o and moveText(o) or "character gone")
+        end)
     end)
     return true
 end

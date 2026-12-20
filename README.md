@@ -95,6 +95,8 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.5.1** — no OnRep_SpeedMultiplier call on the host (`speedOnRep`, off): a green flash
+  showed after landing. Walk speed logged again 0.5 s after the change.
 - **0.5.0** — Speed +4% / +8%: SpeedMultiplier of every crew member's character (the game's
   own replicated value, 1 outside its QA debug), applied by the host. Known limit noted for
   damage taken.
