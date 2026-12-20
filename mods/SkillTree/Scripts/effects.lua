@@ -10,10 +10,14 @@
 --
 -- v0.4.0
 --   Max HP +10 / +10 : MaxHealth of every crew member's character (and Health, when full)
---   Damage taken -5% : not applied yet. The damage path is traced (traceDamage) to find the
---                      function that takes the damage on the host, then it will be cut there.
+-- v0.4.1
+--   Damage taken -5% / -5% : cut in BP_ParentCharacter_C:CheckDamage(Damage, DamageType), the
+--   one function every hit goes through on the host (traced: zombie punch, specimen slice,
+--   frost explosion), after the game's own multipliers. The Damage parameter is lowered before
+--   the function runs; if the game ignores it, the missing health is given back on the next
+--   frame instead (logged once as "refund mode").
 
-EFFECTS = { pawns = {}, traceHooked = false }
+EFFECTS = { pawns = {}, traceHooked = false, armorHooked = false, armorMode = "param", armorChecks = 0 }
 
 CHARACTER_CLASS = "/Game/Blueprints/Player/BP_Character.BP_Character_C"
 PARENT_CLASS = "/Game/Blueprints/Player/BP_ParentCharacter.BP_ParentCharacter_C"
@@ -69,7 +73,7 @@ local function applyAll(e, why)
         local changed = applyHealth(pawn, st)
         if changed and why == "check" then log("EFFECTS: the game had reset MaxHealth: applied again") end
     end
-    if why == "spawn" then hookDamageTrace() end
+    if why == "spawn" then hookDamageTrace() hookArmor() end
 end
 
 function onCharacterCreated(obj)
@@ -81,6 +85,54 @@ function onCharacterCreated(obj)
     ExecuteWithDelay(7000, function()
         ExecuteInGameThread(function() timed("effects", function() applyAll(e, "check") end) end)
     end)
+end
+
+---------------------------------------------------------------------------
+-- Damage taken (armor skills)
+---------------------------------------------------------------------------
+local function onCheckDamage(ctx, damage, damageType)
+    local cut = damageCut()
+    if cut <= 0 then return end
+    local self = safe(function() return ctx:get() end)
+    if not valid(self) or safe(function() return self:HasAuthority() end) ~= true then return end
+    local d = num(safe(function() return damage:get() end))
+    if not d or d <= 0 then return end
+    local hp = num(readProp(self, "Health"))
+    local want = d * (1 - cut)
+    if EFFECTS.armorMode == "param" then pcall(function() damage:set(want) end) end
+    local e = entry(self)
+    ExecuteInGameThread(function()
+        local o = live(e)
+        local after = o and num(readProp(o, "Health")) or nil
+        if not hp or not after then return end
+        local lost = hp - after
+        -- the parameter was ignored: the full damage was taken -> give back the cut part
+        if EFFECTS.armorMode == "param" and math.abs(lost - d) < 0.05 and math.abs(d - want) > 0.05 then
+            EFFECTS.armorMode = "refund"
+            log("ARMOR: the game ignored the lowered damage: refund mode from now on")
+        end
+        if EFFECTS.armorMode == "refund" and after > 0 and lost > 0.05 then
+            local back = math.min(d - want, lost)
+            local maxH = num(readProp(o, "MaxHealth")) or after + back
+            pcall(function() o.Health = math.min(after + back, maxH) end)
+            pcall(function() o:OnRep_Health() end)
+            after = num(readProp(o, "Health")) or after
+            lost = hp - after
+        end
+        if EFFECTS.armorChecks < 20 or cfg.debugLogs then
+            EFFECTS.armorChecks = EFFECTS.armorChecks + 1
+            log("ARMOR: %s hit for %.2f -> %.2f (-%d%%, %s): Health %.1f -> %.1f (lost %.2f)",
+                shortName(o) or "?", d, want, math.floor(cut * 100 + 0.5), EFFECTS.armorMode, hp, after, lost)
+        end
+    end)
+end
+
+function hookArmor()
+    if EFFECTS.armorHooked then return end
+    EFFECTS.armorHooked = true
+    local ok, err = pcall(RegisterHook, PARENT_CLASS .. ":CheckDamage", onCheckDamage)
+    log(ok and "EFFECTS: damage taken hook in (CheckDamage, -%d%% now)" or "EFFECTS: damage hook failed: %s",
+        ok and math.floor(damageCut() * 100 + 0.5) or tostring(err))
 end
 
 ---------------------------------------------------------------------------
@@ -153,5 +205,5 @@ end
 local okNotify, errNotify = pcall(NotifyOnNewObject, CHARACTER_CLASS, function(obj)
     onCharacterCreated(obj)
 end)
-log(okNotify and "EFFECTS: watching mission characters (Survival: max HP)" or "EFFECTS: watch failed: %s",
+log(okNotify and "EFFECTS: watching mission characters (Survival: max HP, damage taken)" or "EFFECTS: watch failed: %s",
     tostring(errNotify))

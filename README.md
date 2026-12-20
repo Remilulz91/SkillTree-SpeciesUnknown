@@ -88,6 +88,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.4.1** — Damage taken -5% / -10%: cut in the host's `CheckDamage`, the one function every
+  hit goes through (zombies, specimen, explosions), with a health refund if the game ignores the
+  lowered value. `traceDamage` off by default; the first 20 hits are logged ("ARMOR").
 - **0.4.0** — first effects: Survival's Max HP +10 / +20 on every crew member's mission
   character, applied by the host's game only (2 s after the character appears, checked again
   5 s later). Damage taken -5% is not applied yet: `traceDamage` logs the damage path to find
