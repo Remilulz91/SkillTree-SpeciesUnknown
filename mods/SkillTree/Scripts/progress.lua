@@ -216,7 +216,25 @@ local function enumName(p, v)
     return (shortName(en) or "?") .. "::" .. name
 end
 
+-- every value of an enum, once per enum: "EObjective: 0=Kill 1=... 2=Capture"
+local enumsListed = {}
+local function listEnum(p)
+    local en = safe(function() return p:GetEnum() end)
+    if not valid(en) then return end
+    local key = shortName(en) or "?"
+    if enumsListed[key] then return end
+    enumsListed[key] = true
+    local out = {}
+    safe(function()
+        en:ForEachName(function(n, val)
+            out[#out + 1] = tostring(val) .. "=" .. (safe(function() return n:ToString() end) or tostring(n))
+        end)
+    end)
+    log("DUMP enum %s: %s", key, #out > 0 and table.concat(out, " ") or "values unreadable")
+end
+
 local function valueText(p, v)
+    listEnum(p)
     local t = fmtDump(v)
     local en = enumName(p, v)
     return en and (t .. " (" .. en .. ")") or t
@@ -275,6 +293,7 @@ local function argNames(gs, a, monster)
         fn:ForEachProperty(function(p)
             local name = shortName(p)
             local v = name:find("^Accomplished") and a or (name:find("^Monster") and monster or nil)
+            listEnum(p)
             local en = enumName(p, v)
             if en then out[#out + 1] = name .. "=" .. en end
         end)
