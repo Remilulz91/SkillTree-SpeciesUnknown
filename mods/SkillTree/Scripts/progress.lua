@@ -157,6 +157,83 @@ end
 ---------------------------------------------------------------------------
 -- Points: successful mission
 ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
+-- End-of-mission dump (v0.3.2, missionDump): the values of the game's own Blueprint classes
+-- (game state, game mode), at the end and 3 s later, to find what tells a failed capture apart
+---------------------------------------------------------------------------
+local function fmtDump(v)
+    local t = type(v)
+    if t == "number" then return (v == math.floor(v)) and string.format("%d", v) or string.format("%.3f", v) end
+    if t ~= "userdata" then return tostring(v) end
+    local n = safe(function() return v:GetArrayNum() end)
+    if type(n) == "number" then return "TArray[" .. n .. "]" end
+    if safe(function() return v.GetFullName ~= nil end) then
+        return valid(v) and (shortName(v) .. " <" .. className(v) .. ">") or "None"
+    end
+    local s = safe(function() return v:ToString() end)
+    return type(s) == "string" and ('"' .. s .. '"') or "?"
+end
+
+-- name -> text of every property of the object's Blueprint classes (stops at /Script/ classes)
+local function snapshot(o)
+    local out, order = {}, {}
+    local cls = safe(function() return o:GetClass() end)
+    local guard = 0
+    while valid(cls) and guard < 8 do
+        guard = guard + 1
+        local fn = fullName(cls) or ""
+        if fn:find("/Script/", 1, true) then break end
+        safe(function()
+            cls:ForEachProperty(function(p)
+                local name = shortName(p)
+                if not name:find("^CallFunc_") and not name:find("^K2Node_") and not name:find("^Temp_") then
+                    out[name] = fmtDump(readProp(o, name))
+                    order[#order + 1] = name
+                end
+            end)
+        end)
+        cls = safe(function() return cls:GetSuperStruct() end)
+    end
+    return out, order
+end
+
+local function dumpObject(label, o)
+    if not valid(o) then log("DUMP %s: none", label) return nil end
+    local vals, order = snapshot(o)
+    log("DUMP %s: %s (%d values)", label, className(o), #order)
+    for _, n in ipairs(order) do log("DUMP   %s = %s", n, vals[n]) end
+    return { e = entry(o), vals = vals, order = order }
+end
+
+local function dumpChanges(label, snap)
+    if not snap then return end
+    local o = live(snap.e)
+    if not o then log("DUMP %s +3s: gone", label) return end
+    local vals = snapshot(o)
+    local n = 0
+    for _, name in ipairs(snap.order) do
+        if vals[name] ~= snap.vals[name] then
+            n = n + 1
+            log("DUMP   +3s %s: %s -> %s", name, tostring(snap.vals[name]), tostring(vals[name]))
+        end
+    end
+    log("DUMP %s +3s: %d value(s) changed", label, n)
+end
+
+local function missionDump(gs, args)
+    log("DUMP FinishGame args: %s", args)
+    local gsl = safe(function() return StaticFindObject("/Script/Engine.Default__GameplayStatics") end)
+    local gm = valid(gsl) and safe(function() return gsl:GetGameMode(gs) end) or nil
+    local s1 = dumpObject("game state", gs)
+    local s2 = dumpObject("game mode", gm)
+    ExecuteWithDelay(3000, function()
+        ExecuteInGameThread(function()
+            dumpChanges("game state", s1)
+            dumpChanges("game mode", s2)
+        end)
+    end)
+end
+
 function onFinishGame(ctx, shouldFade, accomplished, monster)
     local gs = safe(function() return ctx:get() end)
     if not valid(gs) or safe(function() return gs:HasAuthority() end) == false then return end
@@ -164,6 +241,13 @@ function onFinishGame(ctx, shouldFade, accomplished, monster)
     local key = fullName(gs) or "?"
     if PROG.counted[key] then return end
     PROG.counted[key] = true
+    if cfg.missionDump then
+        local args = string.format("ShouldFade=%s AccomplishedType=%s MonsterType=%s",
+            fmtDump(safe(function() return shouldFade:get() end)), tostring(a),
+            fmtDump(safe(function() return monster:get() end)))
+        local ok, err = pcall(missionDump, gs, args)
+        if not ok then log("DUMP failed: %s", tostring(err)) end
+    end
     if a ~= 0 then log("MISSION: ended without success (AccomplishedType %s): no point", tostring(a)) return end
     if SK.earned >= MAX_POINTS then log("MISSION: success - already %d / %d points", SK.earned, MAX_POINTS) return end
     SK.earned = SK.earned + 1

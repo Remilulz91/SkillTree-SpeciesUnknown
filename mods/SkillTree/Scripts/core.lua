@@ -18,6 +18,7 @@ default("pageAnimation", true)
 default("showWallet", true)   -- U.Credits wallet visible on the Skills page
 default("testPoints", 0)      -- extra points for tests (not saved)
 default("ownedColor", { R = 0.45, G = 1.0, B = 0.55, A = 1.0 })   -- tint of an unlocked skill
+default("missionDump", true)   -- log the game state at the end of a mission (to tell a failed capture)
 default("resetSkills", false) -- true: every launch starts with no point and no skill (tests)
 default("animOutSeconds", 0.15)   -- page left: fade out (the game's value)
 default("animDelaySeconds", 0.05) -- pause between both (the menu's interDelay)

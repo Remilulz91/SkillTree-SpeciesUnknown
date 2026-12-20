@@ -88,6 +88,8 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.3.2** — `missionDump`: at the end of a mission, the game state and game mode values are
+  logged (and those that change 3 s later), to tell a failed capture from a success.
 - **0.3.1** — an unlocked skill is tinted green (`ownedColor`; the game's "filled" button style
   looked the same as the others). The B / Backspace hook ignores the game's keys once the menu
   has been closed with the Skills page open.
