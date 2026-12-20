@@ -88,6 +88,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.3.3** — the end-of-mission dump also logs enum names and the members of the contract and
+  of the end data: AccomplishedType turned out to be how the mission ended (killed / captured),
+  not a success flag.
 - **0.3.2** — `missionDump`: at the end of a mission, the game state and game mode values are
   logged (and those that change 3 s later), to tell a failed capture from a success.
 - **0.3.1** — an unlocked skill is tinted green (`ownedColor`; the game's "filled" button style

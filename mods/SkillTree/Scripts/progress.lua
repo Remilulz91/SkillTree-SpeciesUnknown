@@ -197,6 +197,91 @@ local function snapshot(o)
     return out, order
 end
 
+-- v0.3.3: enum names and struct members (Contract, End Data), to read what the contract asked
+local function fieldClass(p) return safe(function() return p:GetClass():GetFName():ToString() end) or "?" end
+
+local function enumName(p, v)
+    if type(v) ~= "number" then return nil end
+    local en = safe(function() return p:GetEnum() end)
+    if not valid(en) then return nil end
+    local name = safe(function() return en:GetNameByValue(v):ToString() end)
+    if type(name) ~= "string" or name == "" then
+        safe(function()
+            en:ForEachName(function(n, val)
+                if val == v then name = safe(function() return n:ToString() end) or tostring(n) return true end
+            end)
+        end)
+    end
+    if type(name) ~= "string" or name == "" then return nil end
+    return (shortName(en) or "?") .. "::" .. name
+end
+
+local function valueText(p, v)
+    local t = fmtDump(v)
+    local en = enumName(p, v)
+    return en and (t .. " (" .. en .. ")") or t
+end
+
+-- members of a struct value, "Parent.Member = value", one nested level
+local function dumpStruct(prefix, p, v, depth)
+    local st = safe(function() return p:GetStruct() end)
+    if not valid(st) or v == nil then log("DUMP   %s: members unreadable", prefix) return end
+    local n = 0
+    safe(function()
+        st:ForEachProperty(function(m)
+            local mname = shortName(m)
+            local mv = safe(function() return v[mname] end)
+            n = n + 1
+            if fieldClass(m) == "StructProperty" and depth < 2 then
+                dumpStruct(prefix .. "." .. mname, m, mv, depth + 1)
+            else
+                log("DUMP   %s.%s = %s", prefix, mname, valueText(m, mv))
+            end
+        end)
+    end)
+    if n == 0 then log("DUMP   %s: no member found", prefix) end
+end
+
+-- the BP properties of the object's class (enum names, struct members)
+local function dumpDetails(o, names)
+    local cls = safe(function() return o:GetClass() end)
+    local guard = 0
+    while valid(cls) and guard < 8 do
+        guard = guard + 1
+        if (fullName(cls) or ""):find("/Script/", 1, true) then break end
+        safe(function()
+            cls:ForEachProperty(function(p)
+                local name = shortName(p)
+                local fc = fieldClass(p)
+                if names[name] or fc == "ByteProperty" or fc == "EnumProperty" then
+                    local v = readProp(o, name)
+                    if fc == "StructProperty" then dumpStruct(name, p, v, 1)
+                    else log("DUMP   %s = %s [%s]", name, valueText(p, v), fc) end
+                end
+            end)
+        end)
+        cls = safe(function() return cls:GetSuperStruct() end)
+    end
+end
+
+-- enum names of the FinishGame parameters
+local function argNames(gs, a, monster)
+    local cls = safe(function() return gs:GetClass() end)
+    local path = valid(cls) and (fullName(cls) or ""):gsub("^%S+%s+", "") or nil
+    local fn = path and safe(function() return StaticFindObject(path .. ":FinishGame(Multi)") end) or nil
+    if not valid(fn) then return "" end
+    local out = {}
+    safe(function()
+        fn:ForEachProperty(function(p)
+            local name = shortName(p)
+            local v = name:find("^Accomplished") and a or (name:find("^Monster") and monster or nil)
+            local en = enumName(p, v)
+            if en then out[#out + 1] = name .. "=" .. en end
+        end)
+    end)
+    return table.concat(out, " ")
+end
+
 local function dumpObject(label, o)
     if not valid(o) then log("DUMP %s: none", label) return nil end
     local vals, order = snapshot(o)
@@ -224,6 +309,10 @@ local function missionDump(gs, args)
     log("DUMP FinishGame args: %s", args)
     local gsl = safe(function() return StaticFindObject("/Script/Engine.Default__GameplayStatics") end)
     local gm = valid(gsl) and safe(function() return gsl:GetGameMode(gs) end) or nil
+    log("DUMP FinishGame enums: %s", argNames(gs, ARGS_A, ARGS_M))
+    log("DUMP game state details (enums, contract, end data):")
+    local ok, err = pcall(dumpDetails, gs, { ["Contract"] = true, ["End Data"] = true })
+    if not ok then log("DUMP details failed: %s", tostring(err)) end
     local s1 = dumpObject("game state", gs)
     local s2 = dumpObject("game mode", gm)
     ExecuteWithDelay(3000, function()
@@ -242,6 +331,8 @@ function onFinishGame(ctx, shouldFade, accomplished, monster)
     if PROG.counted[key] then return end
     PROG.counted[key] = true
     if cfg.missionDump then
+        ARGS_A = a
+        ARGS_M = safe(function() return monster:get() end)
         local args = string.format("ShouldFade=%s AccomplishedType=%s MonsterType=%s",
             fmtDump(safe(function() return shouldFade:get() end)), tostring(a),
             fmtDump(safe(function() return monster:get() end)))
