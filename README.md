@@ -88,6 +88,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.3.4** — a mission counts when it ends with the contract's objective (AccomplishedType =
+  Contract.ContractType): a capture where the specimen is killed gives no point. `missionDump`
+  is off by default.
 - **0.3.3** — the end-of-mission dump also logs enum names and the members of the contract and
   of the end data: AccomplishedType turned out to be how the mission ended (killed / captured),
   not a success flag.

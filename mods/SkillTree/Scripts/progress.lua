@@ -342,6 +342,39 @@ local function missionDump(gs, args)
     end)
 end
 
+-- v0.3.4: the contract asks for one objective (Contract.ContractType) and the game ends with what
+-- was done (AccomplishedType): 0 = specimen killed, 2 = specimen captured... The mission is a
+-- success when both are the same (measured: kill contract 0/0, capture 2/2, capture killed 2/0).
+local CONTRACT_TYPE_MEMBER = "ContractType_2_AD7B8E08435CF5A38556E7BA67C34760"
+
+local function contractType(gs)
+    local v = readProp(gs, "Contract")
+    if v == nil then return nil end
+    local member = nil
+    local cls = safe(function() return gs:GetClass() end)
+    local guard = 0
+    while valid(cls) and not member and guard < 8 do
+        guard = guard + 1
+        safe(function()
+            cls:ForEachProperty(function(p)
+                if shortName(p) == "Contract" then
+                    local st = safe(function() return p:GetStruct() end)
+                    safe(function()
+                        st:ForEachProperty(function(m)
+                            local n = shortName(m)
+                            if n:find("^ContractType_") then member = n return true end
+                        end)
+                    end)
+                    return true
+                end
+            end)
+        end)
+        cls = safe(function() return cls:GetSuperStruct() end)
+    end
+    local t = safe(function() return v[member or CONTRACT_TYPE_MEMBER] end)
+    return type(t) == "number" and t or nil
+end
+
 function onFinishGame(ctx, shouldFade, accomplished, monster)
     local gs = safe(function() return ctx:get() end)
     if not valid(gs) or safe(function() return gs:HasAuthority() end) == false then return end
@@ -358,7 +391,14 @@ function onFinishGame(ctx, shouldFade, accomplished, monster)
         local ok, err = pcall(missionDump, gs, args)
         if not ok then log("DUMP failed: %s", tostring(err)) end
     end
-    if a ~= 0 then log("MISSION: ended without success (AccomplishedType %s): no point", tostring(a)) return end
+    local want = contractType(gs)
+    if want == nil then
+        log("MISSION: contract objective unreadable (ended with %s): no point", tostring(a)) return
+    end
+    if a ~= want then
+        log("MISSION: contract objective %s, ended with %s: failed, no point", tostring(want), tostring(a)) return
+    end
+    log("MISSION: contract objective %s reached", tostring(want))
     if SK.earned >= MAX_POINTS then log("MISSION: success - already %d / %d points", SK.earned, MAX_POINTS) return end
     SK.earned = SK.earned + 1
     saveProgress()
