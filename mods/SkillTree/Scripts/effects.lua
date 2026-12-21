@@ -23,6 +23,11 @@
 -- v0.5.1
 --   A green flash showed on screen ~2 s after landing: OnRep_SpeedMultiplier is no longer called
 --   on the host (cfg.speedOnRep, off), only CheckWalkSpeed. Walk speed logged 0.5 s later too.
+-- v0.5.2
+--   The flash stayed: it is the game's healing effect (Health going up, seen through
+--   OnRep_Health). Max HP is now set as soon as the character is created, before the player
+--   sees it, without calling OnRep_Health (cfg.healthOnRep, off); checked again at 2 s and 7 s.
+--   Host test only: the server's own game state (game mode present) is required.
 
 EFFECTS = { pawns = {}, traceHooked = false, armorHooked = false, armorMode = "param", armorChecks = 0 }
 
@@ -105,7 +110,7 @@ local function applyHealth(pawn, st)
     local full = hp >= maxH - 0.01
     pcall(function() pawn.MaxHealth = want end)
     if full then pcall(function() pawn.Health = want end) end
-    pcall(function() pawn:OnRep_Health() end)
+    if cfg.healthOnRep then pcall(function() pawn:OnRep_Health() end) end
     log("EFFECTS: %s MaxHealth %.0f -> %.0f (+%d), Health %.0f -> %.0f",
         shortName(pawn), maxH, num(readProp(pawn, "MaxHealth")) or -1, bonus, hp, num(readProp(pawn, "Health")) or -1)
     return true
@@ -115,7 +120,11 @@ local function applyAll(e, why)
     local pawn = live(e)
     if not pawn then return end
     if className(pawn) ~= "BP_Character_C" then return end
-    if safe(function() return pawn:HasAuthority() end) ~= true then
+    -- the server's game: a freshly created actor may still claim authority on a client, the
+    -- game mode only exists on the server
+    local gsl = safe(function() return StaticFindObject("/Script/Engine.Default__GameplayStatics") end)
+    local gm = valid(gsl) and safe(function() return gsl:GetGameMode(pawn) end) or nil
+    if not valid(gm) or safe(function() return pawn:HasAuthority() end) ~= true then
         dlog("EFFECTS: %s not ours (another player hosts): nothing applied", shortName(pawn))
         return
     end
@@ -123,11 +132,13 @@ local function applyAll(e, why)
     if not st then st = {} EFFECTS.pawns[e.path] = st end
     if bonusHealth() > 0 then
         local changed = applyHealth(pawn, st)
-        if changed and why == "check" then log("EFFECTS: the game had reset MaxHealth: applied again") end
+        if changed and st.healthSet then log("EFFECTS: the game had reset MaxHealth (%s): applied again", why) end
+        if changed then st.healthSet = true end
     end
-    if bonusSpeed() > 0 then
+    if bonusSpeed() > 0 and why ~= "early" then
         local changed = applySpeed(pawn, st)
-        if changed and why == "check" then log("EFFECTS: the game had reset SpeedMultiplier: applied again") end
+        if changed and st.speedSet then log("EFFECTS: the game had reset SpeedMultiplier (%s): applied again", why) end
+        if changed then st.speedSet = true end
     end
     if why == "spawn" then hookDamageTrace() hookArmor() end
 end
@@ -135,6 +146,7 @@ end
 function onCharacterCreated(obj)
     local e = entry(obj)
     if not e or (e.path or ""):find("Default__", 1, true) then return end
+    ExecuteInGameThread(function() timed("effects", function() applyAll(e, "early") end) end)
     ExecuteWithDelay(2000, function()
         ExecuteInGameThread(function() timed("effects", function() applyAll(e, "spawn") end) end)
     end)

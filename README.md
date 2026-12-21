@@ -64,6 +64,9 @@ for 13 skills: you pick a specialisation. Respec in the lobby gives the points b
   cut part back right after the hit. A hit that kills is therefore not reduced: with 48 HP, a
   50 damage hit kills even though 47.5 would have left the player alive. Only "just lethal"
   hits are concerned; to look at again if players report it.
+- **Max HP, other players (to test):** their game raises their health from 100 to 120 when it
+  receives the host's value, which may show the game's healing flash on their screen once,
+  when they land.
 
 ## Project layout
 
@@ -95,6 +98,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.5.2** — the green flash after landing was the game's healing effect (Health raised to the
+  new max): max HP is now set as soon as the character is created, without OnRep_Health
+  (`healthOnRep`, off), and only in the server's game (game mode present).
 - **0.5.1** — no OnRep_SpeedMultiplier call on the host (`speedOnRep`, off): a green flash
   showed after landing. Walk speed logged again 0.5 s after the change.
 - **0.5.0** — Speed +4% / +8%: SpeedMultiplier of every crew member's character (the game's
