@@ -28,6 +28,10 @@
 --   OnRep_Health). Max HP is now set as soon as the character is created, before the player
 --   sees it, without calling OnRep_Health (cfg.healthOnRep, off); checked again at 2 s and 7 s.
 --   Host test only: the server's own game state (game mode present) is required.
+-- v0.5.3
+--   Walk speed stayed at 187 with SpeedMultiplier + CheckWalkSpeed. The flash came from health,
+--   so OnRep_SpeedMultiplier is called again (speedOnRep, on). If the walk speed still has not
+--   moved 0.5 s later, the game's WalkSpeedMultiplier (1.10) is raised instead (plan B, logged).
 
 EFFECTS = { pawns = {}, traceHooked = false, armorHooked = false, armorMode = "param", armorChecks = 0 }
 
@@ -87,10 +91,31 @@ local function applySpeed(pawn, st)
     log("EFFECTS: %s SpeedMultiplier %.2f -> %.2f (+%d%%, OnRep %s, CheckWalkSpeed %s): before %s",
         shortName(pawn), cur, num(readProp(pawn, "SpeedMultiplier")) or -1, math.floor(bonus * 100 + 0.5),
         cfg.speedOnRep and "called" or "not called", okCheck and "ok" or "failed", before)
+    local mv0 = readProp(pawn, "CharacterMovement")
+    local w0 = valid(mv0) and num(readProp(mv0, "MaxWalkSpeed")) or nil
     ExecuteWithDelay(500, function()
         ExecuteInGameThread(function()
             local o = live(e)
-            log("EFFECTS: %s speed 0.5 s later: %s", shortName(pawn), o and moveText(o) or "character gone")
+            if not o then return end
+            log("EFFECTS: %s speed 0.5 s later: %s", shortName(o), moveText(o))
+            local mv = readProp(o, "CharacterMovement")
+            local w = valid(mv) and num(readProp(mv, "MaxWalkSpeed")) or nil
+            if not w0 or not w or math.abs(w - w0) > 0.5 or not cfg.speedPlanB then return end
+            -- plan B: the game's own walk multiplier, then the game recomputes the walk speed
+            local wm = num(readProp(o, "WalkSpeedMultiplier"))
+            if not wm then return end
+            if not st.walkBase then st.walkBase = wm end
+            pcall(function() o.WalkSpeedMultiplier = st.walkBase * (1 + bonus) end)
+            pcall(function() o:CheckWalkSpeed() end)
+            st.planB = true
+            log("EFFECTS: %s plan B: WalkSpeedMultiplier %.3f -> %.3f", shortName(o), wm,
+                num(readProp(o, "WalkSpeedMultiplier")) or -1)
+            ExecuteWithDelay(500, function()
+                ExecuteInGameThread(function()
+                    local o2 = live(e)
+                    if o2 then log("EFFECTS: %s speed after plan B: %s", shortName(o2), moveText(o2)) end
+                end)
+            end)
         end)
     end)
     return true

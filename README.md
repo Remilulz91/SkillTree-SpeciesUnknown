@@ -98,6 +98,8 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.5.3** — speed: OnRep_SpeedMultiplier called again (the flash was health), and plan B
+  (`speedPlanB`): WalkSpeedMultiplier raised when the walk speed has not moved 0.5 s later.
 - **0.5.2** — the green flash after landing was the game's healing effect (Health raised to the
   new max): max HP is now set as soon as the character is created, without OnRep_Health
   (`healthOnRep`, off), and only in the server's game (game mode present).
