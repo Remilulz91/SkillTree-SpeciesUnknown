@@ -32,6 +32,9 @@
 --   Walk speed stayed at 187 with SpeedMultiplier + CheckWalkSpeed. The flash came from health,
 --   so OnRep_SpeedMultiplier is called again (speedOnRep, on). If the walk speed still has not
 --   moved 0.5 s later, the game's WalkSpeedMultiplier (1.10) is raised instead (plan B, logged).
+-- v0.5.5
+--   Plan B worked (202, still 202 30 s later): DesiredWalkSpeed is now raised directly, the
+--   multipliers are left alone. Sprint probe logs sprint state changes only.
 -- v0.5.4
 --   Neither moved the walk speed (187): DesiredWalkSpeed is computed once. Plan B now raises
 --   DesiredWalkSpeed itself, plan C the movement's MaxWalkSpeed if still 187. Sprint probe: the
@@ -80,55 +83,39 @@ local function moveText(pawn)
         base and string.format("%.0f", base) or "?", wm and string.format("%.2f", wm) or "?")
 end
 
+local function maxWalk(pawn)
+    local mv = readProp(pawn, "CharacterMovement")
+    return valid(mv) and num(readProp(mv, "MaxWalkSpeed")) or nil, mv
+end
+
+-- v0.5.5: the walk speed the game aims at (DesiredWalkSpeed, computed once at spawn: 170 x 1.10
+-- = 187), raised and applied by the game's CheckWalkSpeed (measured: 187 -> 202, still 202 30 s
+-- later). SpeedMultiplier / WalkSpeedMultiplier are no longer touched (no effect on the speed).
+-- Plan C (movement's MaxWalkSpeed) only if the walk speed has not moved 0.5 s later.
 local function applySpeed(pawn, st)
     local bonus = bonusSpeed()
-    local cur = num(readProp(pawn, "SpeedMultiplier"))
-    if not cur then log("EFFECTS: %s SpeedMultiplier unreadable", shortName(pawn)) return false end
-    if not st.speedBase then st.speedBase = cur end
-    local want = st.speedBase * (1 + bonus)
-    if math.abs(cur - want) < 0.0001 then return false end
+    local dw = num(readProp(pawn, "DesiredWalkSpeed"))
+    if not dw then log("EFFECTS: %s DesiredWalkSpeed unreadable", shortName(pawn)) return false end
+    if not st.desiredBase then st.desiredBase = dw end
+    local want = st.desiredBase * (1 + bonus)
+    if math.abs(dw - want) < 0.05 then return false end
     local before = moveText(pawn)
-    pcall(function() pawn.SpeedMultiplier = want end)
-    if cfg.speedOnRep then pcall(function() pawn:OnRep_SpeedMultiplier() end) end
+    local w0 = maxWalk(pawn)
+    pcall(function() pawn.DesiredWalkSpeed = want end)
     local okCheck = pcall(function() pawn:CheckWalkSpeed() end)
+    log("EFFECTS: %s DesiredWalkSpeed %.1f -> %.1f (+%d%%, CheckWalkSpeed %s): before %s", shortName(pawn), dw,
+        num(readProp(pawn, "DesiredWalkSpeed")) or -1, math.floor(bonus * 100 + 0.5), okCheck and "ok" or "failed", before)
     local e = entry(pawn)
-    log("EFFECTS: %s SpeedMultiplier %.2f -> %.2f (+%d%%, OnRep %s, CheckWalkSpeed %s): before %s",
-        shortName(pawn), cur, num(readProp(pawn, "SpeedMultiplier")) or -1, math.floor(bonus * 100 + 0.5),
-        cfg.speedOnRep and "called" or "not called", okCheck and "ok" or "failed", before)
-    local mv0 = readProp(pawn, "CharacterMovement")
-    local w0 = valid(mv0) and num(readProp(mv0, "MaxWalkSpeed")) or nil
     ExecuteWithDelay(500, function()
         ExecuteInGameThread(function()
             local o = live(e)
             if not o then return end
+            local w, mv = maxWalk(o)
             log("EFFECTS: %s speed 0.5 s later: %s", shortName(o), moveText(o))
-            local mv = readProp(o, "CharacterMovement")
-            local w = valid(mv) and num(readProp(mv, "MaxWalkSpeed")) or nil
             if not w0 or not w or math.abs(w - w0) > 0.5 or not cfg.speedPlanB then return end
-            -- plan B: the walk speed the game aims at, then the game applies it
-            local dw = num(readProp(o, "DesiredWalkSpeed"))
-            if not dw then return end
-            if not st.desiredBase then st.desiredBase = dw end
-            pcall(function() o.DesiredWalkSpeed = st.desiredBase * (1 + bonus) end)
-            pcall(function() o:CheckWalkSpeed() end)
-            st.planB = true
-            log("EFFECTS: %s plan B: DesiredWalkSpeed %.1f -> %.1f", shortName(o), dw,
-                num(readProp(o, "DesiredWalkSpeed")) or -1)
-            ExecuteWithDelay(500, function()
-                ExecuteInGameThread(function()
-                    local o2 = live(e)
-                    if not o2 then return end
-                    log("EFFECTS: %s speed after plan B: %s", shortName(o2), moveText(o2))
-                    local mv2 = readProp(o2, "CharacterMovement")
-                    local w2 = valid(mv2) and num(readProp(mv2, "MaxWalkSpeed")) or nil
-                    if not w2 or math.abs(w2 - w0) > 0.5 then return end
-                    -- plan C: the movement's own speed
-                    pcall(function() mv2.MaxWalkSpeed = w0 * (1 + bonus) end)
-                    st.planC = true
-                    log("EFFECTS: %s plan C: MaxWalkSpeed %.1f -> %.1f", shortName(o2), w2,
-                        num(readProp(mv2, "MaxWalkSpeed")) or -1)
-                end)
-            end)
+            pcall(function() mv.MaxWalkSpeed = w0 * (1 + bonus) end)
+            st.planC = true
+            log("EFFECTS: %s plan C: MaxWalkSpeed %.1f -> %.1f", shortName(o), w, num(readProp(mv, "MaxWalkSpeed")) or -1)
         end)
     end)
     return true
@@ -256,14 +243,19 @@ function hookSprintProbe()
     EFFECTS.sprintLogs = 0
     for _, fname in ipairs({ "TrySprint", "StopSprint" }) do
         pcall(RegisterHook, CHARACTER_CLASS .. ":" .. fname, function(ctx)
-            if EFFECTS.sprintLogs >= 6 then return end
-            EFFECTS.sprintLogs = EFFECTS.sprintLogs + 1
+            if EFFECTS.sprintLogs >= 8 then return end
             local e = entry(safe(function() return ctx:get() end))
             if not e then return end
             ExecuteWithDelay(300, function()
                 ExecuteInGameThread(function()
                     local o = live(e)
-                    if o then log("SPRINT: %s, sprinting %s: %s", fname, tostring(readProp(o, "IsSprinting")), moveText(o)) end
+                    if not o or EFFECTS.sprintLogs >= 8 then return end
+                    -- the game calls StopSprint often: only a change of sprint state is logged
+                    local sprinting = readProp(o, "IsSprinting") == true
+                    if EFFECTS.lastSprint == sprinting then return end
+                    EFFECTS.lastSprint = sprinting
+                    EFFECTS.sprintLogs = EFFECTS.sprintLogs + 1
+                    log("SPRINT: %s: %s", sprinting and "sprinting" or "walking", moveText(o))
                 end)
             end)
         end)
