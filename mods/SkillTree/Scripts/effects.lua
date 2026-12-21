@@ -32,6 +32,9 @@
 --   Walk speed stayed at 187 with SpeedMultiplier + CheckWalkSpeed. The flash came from health,
 --   so OnRep_SpeedMultiplier is called again (speedOnRep, on). If the walk speed still has not
 --   moved 0.5 s later, the game's WalkSpeedMultiplier (1.10) is raised instead (plan B, logged).
+-- v0.5.6
+--   The game closed after landing: the v0.5.5 sprint probe queued a timer on every StopSprint
+--   call (about every frame). It now reads at once, queues nothing (cfg.sprintProbe).
 -- v0.5.5
 --   Plan B worked (202, still 202 30 s later): DesiredWalkSpeed is now raised directly, the
 --   multipliers are left alone. Sprint probe logs sprint state changes only.
@@ -238,26 +241,22 @@ end
 -- Sprint probe (v0.5.4): walk speed 0.3 s after the first sprints start / stop
 ---------------------------------------------------------------------------
 function hookSprintProbe()
-    if EFFECTS.sprintHooked or bonusSpeed() <= 0 then return end
+    if EFFECTS.sprintHooked or bonusSpeed() <= 0 or not cfg.sprintProbe then return end
     EFFECTS.sprintHooked = true
     EFFECTS.sprintLogs = 0
+    -- v0.5.6: the game calls StopSprint about every frame. v0.5.5 queued a delayed read on each
+    -- call: thousands of timers, and the game closed. Now nothing is queued: the hook reads the
+    -- sprint state right away, and does nothing at all once 8 changes are logged.
     for _, fname in ipairs({ "TrySprint", "StopSprint" }) do
         pcall(RegisterHook, CHARACTER_CLASS .. ":" .. fname, function(ctx)
             if EFFECTS.sprintLogs >= 8 then return end
-            local e = entry(safe(function() return ctx:get() end))
-            if not e then return end
-            ExecuteWithDelay(300, function()
-                ExecuteInGameThread(function()
-                    local o = live(e)
-                    if not o or EFFECTS.sprintLogs >= 8 then return end
-                    -- the game calls StopSprint often: only a change of sprint state is logged
-                    local sprinting = readProp(o, "IsSprinting") == true
-                    if EFFECTS.lastSprint == sprinting then return end
-                    EFFECTS.lastSprint = sprinting
-                    EFFECTS.sprintLogs = EFFECTS.sprintLogs + 1
-                    log("SPRINT: %s: %s", sprinting and "sprinting" or "walking", moveText(o))
-                end)
-            end)
+            local o = safe(function() return ctx:get() end)
+            if not valid(o) then return end
+            local sprinting = readProp(o, "IsSprinting") == true
+            if EFFECTS.lastSprint == sprinting then return end
+            EFFECTS.lastSprint = sprinting
+            EFFECTS.sprintLogs = EFFECTS.sprintLogs + 1
+            log("SPRINT: %s: %s", sprinting and "sprinting" or "walking", moveText(o))
         end)
     end
 end

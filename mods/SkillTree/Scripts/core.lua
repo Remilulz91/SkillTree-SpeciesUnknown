@@ -19,6 +19,7 @@ default("showWallet", true)   -- U.Credits wallet visible on the Skills page
 default("testPoints", 0)      -- extra points for tests (not saved)
 default("ownedColor", { R = 0.45, G = 1.0, B = 0.55, A = 1.0 })   -- tint of an unlocked skill
 default("healthOnRep", false)   -- v0.4/0.5.1 called OnRep_Health on the host: the healing flash
+default("sprintProbe", true)    -- log the walk speed on the first sprint changes (read at once)
 default("speedPlanB", true)     -- plan C: MaxWalkSpeed if DesiredWalkSpeed has not moved the walk speed
 default("traceDamage", false)  -- log the damage functions run when a player is hit (v0.4 tests)
 default("missionDump", false)  -- log the game state at the end of a mission (to tell a failed capture)

@@ -98,6 +98,8 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.5.6** — fix: the game closed after landing. The 0.5.5 sprint probe queued a timer on every
+  StopSprint call (the game calls it about every frame); it now reads at once and queues nothing.
 - **0.5.5** — speed verified (187 -> 202, kept 30 s later): DesiredWalkSpeed is raised directly,
   SpeedMultiplier / WalkSpeedMultiplier left alone. Sprint probe logs sprint state changes only.
 - **0.5.4** — speed: neither SpeedMultiplier nor WalkSpeedMultiplier moved the walk speed (187).
