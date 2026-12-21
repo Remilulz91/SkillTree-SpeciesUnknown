@@ -32,6 +32,10 @@
 --   Walk speed stayed at 187 with SpeedMultiplier + CheckWalkSpeed. The flash came from health,
 --   so OnRep_SpeedMultiplier is called again (speedOnRep, on). If the walk speed still has not
 --   moved 0.5 s later, the game's WalkSpeedMultiplier (1.10) is raised instead (plan B, logged).
+-- v0.5.4
+--   Neither moved the walk speed (187): DesiredWalkSpeed is computed once. Plan B now raises
+--   DesiredWalkSpeed itself, plan C the movement's MaxWalkSpeed if still 187. Sprint probe: the
+--   walk speed is logged after the first sprints, and 30 s after landing (reset by the game?).
 
 EFFECTS = { pawns = {}, traceHooked = false, armorHooked = false, armorMode = "param", armorChecks = 0 }
 
@@ -101,19 +105,28 @@ local function applySpeed(pawn, st)
             local mv = readProp(o, "CharacterMovement")
             local w = valid(mv) and num(readProp(mv, "MaxWalkSpeed")) or nil
             if not w0 or not w or math.abs(w - w0) > 0.5 or not cfg.speedPlanB then return end
-            -- plan B: the game's own walk multiplier, then the game recomputes the walk speed
-            local wm = num(readProp(o, "WalkSpeedMultiplier"))
-            if not wm then return end
-            if not st.walkBase then st.walkBase = wm end
-            pcall(function() o.WalkSpeedMultiplier = st.walkBase * (1 + bonus) end)
+            -- plan B: the walk speed the game aims at, then the game applies it
+            local dw = num(readProp(o, "DesiredWalkSpeed"))
+            if not dw then return end
+            if not st.desiredBase then st.desiredBase = dw end
+            pcall(function() o.DesiredWalkSpeed = st.desiredBase * (1 + bonus) end)
             pcall(function() o:CheckWalkSpeed() end)
             st.planB = true
-            log("EFFECTS: %s plan B: WalkSpeedMultiplier %.3f -> %.3f", shortName(o), wm,
-                num(readProp(o, "WalkSpeedMultiplier")) or -1)
+            log("EFFECTS: %s plan B: DesiredWalkSpeed %.1f -> %.1f", shortName(o), dw,
+                num(readProp(o, "DesiredWalkSpeed")) or -1)
             ExecuteWithDelay(500, function()
                 ExecuteInGameThread(function()
                     local o2 = live(e)
-                    if o2 then log("EFFECTS: %s speed after plan B: %s", shortName(o2), moveText(o2)) end
+                    if not o2 then return end
+                    log("EFFECTS: %s speed after plan B: %s", shortName(o2), moveText(o2))
+                    local mv2 = readProp(o2, "CharacterMovement")
+                    local w2 = valid(mv2) and num(readProp(mv2, "MaxWalkSpeed")) or nil
+                    if not w2 or math.abs(w2 - w0) > 0.5 then return end
+                    -- plan C: the movement's own speed
+                    pcall(function() mv2.MaxWalkSpeed = w0 * (1 + bonus) end)
+                    st.planC = true
+                    log("EFFECTS: %s plan C: MaxWalkSpeed %.1f -> %.1f", shortName(o2), w2,
+                        num(readProp(mv2, "MaxWalkSpeed")) or -1)
                 end)
             end)
         end)
@@ -165,7 +178,8 @@ local function applyAll(e, why)
         if changed and st.speedSet then log("EFFECTS: the game had reset SpeedMultiplier (%s): applied again", why) end
         if changed then st.speedSet = true end
     end
-    if why == "spawn" then hookDamageTrace() hookArmor() end
+    if why == "spawn" then hookDamageTrace() hookArmor() hookSprintProbe() end
+    if why == "late" then log("EFFECTS: %s speed 30 s after landing: %s", shortName(pawn), moveText(pawn)) end
 end
 
 function onCharacterCreated(obj)
@@ -178,6 +192,11 @@ function onCharacterCreated(obj)
     ExecuteWithDelay(7000, function()
         ExecuteInGameThread(function() timed("effects", function() applyAll(e, "check") end) end)
     end)
+    if bonusSpeed() > 0 then
+        ExecuteWithDelay(30000, function()
+            ExecuteInGameThread(function() timed("effects", function() applyAll(e, "late") end) end)
+        end)
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -226,6 +245,29 @@ function hookArmor()
     local ok, err = pcall(RegisterHook, PARENT_CLASS .. ":CheckDamage", onCheckDamage)
     log(ok and "EFFECTS: damage taken hook in (CheckDamage, -%d%% now)" or "EFFECTS: damage hook failed: %s",
         ok and math.floor(damageCut() * 100 + 0.5) or tostring(err))
+end
+
+---------------------------------------------------------------------------
+-- Sprint probe (v0.5.4): walk speed 0.3 s after the first sprints start / stop
+---------------------------------------------------------------------------
+function hookSprintProbe()
+    if EFFECTS.sprintHooked or bonusSpeed() <= 0 then return end
+    EFFECTS.sprintHooked = true
+    EFFECTS.sprintLogs = 0
+    for _, fname in ipairs({ "TrySprint", "StopSprint" }) do
+        pcall(RegisterHook, CHARACTER_CLASS .. ":" .. fname, function(ctx)
+            if EFFECTS.sprintLogs >= 6 then return end
+            EFFECTS.sprintLogs = EFFECTS.sprintLogs + 1
+            local e = entry(safe(function() return ctx:get() end))
+            if not e then return end
+            ExecuteWithDelay(300, function()
+                ExecuteInGameThread(function()
+                    local o = live(e)
+                    if o then log("SPRINT: %s, sprinting %s: %s", fname, tostring(readProp(o, "IsSprinting")), moveText(o)) end
+                end)
+            end)
+        end)
+    end
 end
 
 ---------------------------------------------------------------------------
