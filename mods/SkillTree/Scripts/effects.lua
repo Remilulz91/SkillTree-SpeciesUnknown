@@ -32,6 +32,8 @@
 --   Walk speed stayed at 187 with SpeedMultiplier + CheckWalkSpeed. The flash came from health,
 --   so OnRep_SpeedMultiplier is called again (speedOnRep, on). If the walk speed still has not
 --   moved 0.5 s later, the game's WalkSpeedMultiplier (1.10) is raised instead (plan B, logged).
+-- v0.5.7
+--   Sprint probe: watches the movement speed itself (no "sprinting" line in v0.5.6).
 -- v0.5.6
 --   The game closed after landing: the v0.5.5 sprint probe queued a timer on every StopSprint
 --   call (about every frame). It now reads at once, queues nothing (cfg.sprintProbe).
@@ -252,11 +254,14 @@ function hookSprintProbe()
             if EFFECTS.sprintLogs >= 8 then return end
             local o = safe(function() return ctx:get() end)
             if not valid(o) then return end
-            local sprinting = readProp(o, "IsSprinting") == true
-            if EFFECTS.lastSprint == sprinting then return end
-            EFFECTS.lastSprint = sprinting
+            -- v0.5.7: no "sprinting" line came in v0.5.6: the movement speed itself is watched
+            -- (a change of 1 or more is logged), with both sprint flags of the game
+            local w = maxWalk(o)
+            if not w or (EFFECTS.lastWalk and math.abs(w - EFFECTS.lastWalk) < 1) then return end
+            EFFECTS.lastWalk = w
             EFFECTS.sprintLogs = EFFECTS.sprintLogs + 1
-            log("SPRINT: %s: %s", sprinting and "sprinting" or "walking", moveText(o))
+            log("SPRINT: %s, IsSprinting %s, IsSprinting_0 %s: %s", fname, tostring(readProp(o, "IsSprinting")),
+                tostring(readProp(o, "IsSprinting_0")), moveText(o))
         end)
     end
 end
