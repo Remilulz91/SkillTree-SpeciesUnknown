@@ -644,13 +644,17 @@ function hookBackKey(menu)
     local path = valid(cls) and (fullName(cls) or ""):gsub("^%S+%s+", "") or nil
     if not path then return end
     local ok, err = pcall(RegisterHook, path .. ":InputAnyKeyPressed", function(ctx, key)
+        -- v0.5.10: the open page whose menu is on screen. A menu closed with Escape while our
+        -- page was open stays marked open (the game makes a new menu at the next opening): v0.3.1
+        -- took any open page, sometimes that old one, and then B / Backspace did nothing.
         local openKey = nil
-        for k, st in pairs(ST.pages) do if st.open then openKey = k end end
+        for k, st in pairs(ST.pages) do
+            if st.open then
+                local m = live(st.menu)
+                if m and safe(function() return m:IsInViewport() end) == true then openKey = k break end
+            end
+        end
         if not openKey then return end
-        -- v0.3.1: the menu may have been closed (Escape) with our page open: keys of the game
-        -- itself are not ours (the page is reset when the menu opens again)
-        local m = live(ST.pages[openKey].menu)
-        if not m or safe(function() return m:IsInViewport() end) ~= true then return end
         local name = safe(function() return key:get().KeyName:ToString() end)
         dlog("FOOTER: key %s", tostring(name))
         if not BACK_KEYS[name or ""] then return end

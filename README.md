@@ -102,6 +102,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.5.10** — fix: B / Backspace did nothing after the menu had been closed with Escape while
+  the Skills page was open (that old menu stayed marked open and could be picked instead of the
+  one on screen). The back key now looks for the open page whose menu is on screen.
 - **0.5.9** — timers on the game's own thread: `ExecuteWithDelay` and `LoopAsync` ran their
   callback on another thread sharing the hooks' Lua memory, which can crash the game in
   UE4SS.dll when both run at once (seen in MysteryContract v0.4.0). Delays and loops now use
