@@ -68,6 +68,13 @@ function damageCut()
     return n
 end
 
+function bonusDamage()
+    local n = 0
+    if SK.owned.damage1 then n = n + 0.05 end
+    if SK.owned.damage2 then n = n + 0.05 end
+    return n
+end
+
 function bonusSpeed()
     local n = 0
     if SK.owned.speed1 then n = n + 0.04 end
@@ -214,7 +221,7 @@ local function applyAll(e, why)
         if changed then st.healthSet = true end
     end
     if bonusSpeed() > 0 and why == "spawn" then applySpeed(pawn, st) end
-    if why == "spawn" then hookDamageTrace() hookArmor() end
+    if why == "spawn" then hookDamageTrace() hookArmor() hookWeapons() end
     if why == "late" then log("EFFECTS: %s speed 30 s after landing: %s", shortName(pawn), moveText(pawn)) end
 end
 
@@ -228,6 +235,55 @@ function onCharacterCreated(obj)
     if bonusSpeed() > 0 then
         later(30000, function() timed("effects", function() applyAll(e, "late") end) end, "effects")
     end
+end
+
+---------------------------------------------------------------------------
+-- Weapon damage (v0.6.0, Combat: Damage +5% / +5%)
+---------------------------------------------------------------------------
+-- A shot is aimed on the shooter's own machine, then the hit is sent to the host
+-- (HitActor(Server) / HitActorMultiple(Server)), whose game applies the weapon's Damage (pistol
+-- 14). So the host's copy of every weapon decides the damage of the whole crew: just before each
+-- hit is applied, the raw value the game holds is raised (14 -> 14.7 at +5%), like the speed:
+-- a new raw value (weapon upgrade, new weapon) is raised again, ours is left alone. No timer.
+WEAPON_CLASS = "/Game/Weapon/Weapon_Base.Weapon_Base_C"
+EFFECTS.weapons = {}      -- weapon address -> { raw, set }
+EFFECTS.weaponLogs = {}   -- weapon class -> lines logged
+
+local function onWeaponHit(fname, ctx)
+    local bonus = bonusDamage()
+    if bonus <= 0 then return end
+    local w = safe(function() return ctx:get() end)
+    if not valid(w) or safe(function() return w:HasAuthority() end) ~= true then return end
+    local d = num(readProp(w, "Damage"))
+    if not d then return end
+    local addr = safe(function() return w:GetAddress() end) or 0
+    local st = EFFECTS.weapons[addr]
+    if not st or math.abs(d - st.set) > 0.001 then
+        st = { raw = d, set = d * (1 + bonus) }
+        EFFECTS.weapons[addr] = st
+        pcall(function() w.Damage = st.set end)
+        local cls = className(w) or "?"
+        local n = EFFECTS.weaponLogs[cls] or 0
+        if n < 3 or cfg.debugLogs then
+            EFFECTS.weaponLogs[cls] = n + 1
+            local owner = readProp(w, "PawnOwner")
+            log("WEAPON: %s (%s, %s) damage %.2f -> %.2f (+%d%%)", cls, fname,
+                valid(owner) and shortName(owner) or "?", d, num(readProp(w, "Damage")) or -1,
+                math.floor(bonus * 100 + 0.5))
+        end
+    end
+end
+
+function hookWeapons()
+    if EFFECTS.weaponsHooked or bonusDamage() <= 0 then return end
+    EFFECTS.weaponsHooked = true
+    local ok = 0
+    for _, fname in ipairs({ "HitActor(Server)", "HitActorMultiple(Server)", "HitActor", "HitActorMultiple" }) do
+        if pcall(RegisterHook, WEAPON_CLASS .. ":" .. fname, function(ctx) onWeaponHit(fname, ctx) end) then
+            ok = ok + 1
+        end
+    end
+    log("EFFECTS: weapon damage hooks in (%d / 4, +%d%%)", ok, math.floor(bonusDamage() * 100 + 0.5))
 end
 
 ---------------------------------------------------------------------------
@@ -348,5 +404,5 @@ end
 local okNotify, errNotify = pcall(NotifyOnNewObject, CHARACTER_CLASS, function(obj)
     onCharacterCreated(obj)
 end)
-log(okNotify and "EFFECTS: watching mission characters (max HP, damage taken, speed)" or "EFFECTS: watch failed: %s",
+log(okNotify and "EFFECTS: watching mission characters (max HP, damage taken, speed, weapon damage)" or "EFFECTS: watch failed: %s",
     tostring(errNotify))

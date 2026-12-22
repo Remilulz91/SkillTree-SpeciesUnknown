@@ -101,6 +101,10 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.6.0** — Combat: Damage +5% / +10%. Hits are applied by the host's game
+  (HitActor(Server) / HitActorMultiple(Server)) with its copy of the weapon's Damage, raised just
+  before each hit (new raw values after an upgrade or a new weapon raised again): the whole crew
+  gets it. First 3 changes per weapon class logged ("WEAPON").
 - **0.5.11** — Mobility moved from the Crew group to the Host group (next to Stamina): the host's
   mod can only speed up the host. Its texts say so; the page shows 2 Crew and 2 Host columns.
 - **0.5.10** — fix: B / Backspace did nothing after the menu had been closed with Escape while
