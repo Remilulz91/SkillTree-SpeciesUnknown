@@ -102,6 +102,12 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.5.9** — timers on the game's own thread: `ExecuteWithDelay` and `LoopAsync` ran their
+  callback on another thread sharing the hooks' Lua memory, which can crash the game in
+  UE4SS.dll when both run at once (seen in MysteryContract v0.4.0). Delays and loops now use
+  `ExecuteInGameThreadWithDelay` (a loop schedules its next step at the end, even after an
+  error); older UE4SS without it keep the old timers. The log says which ("TIMERS: ...").
+  Same delays and intervals as before.
 - **0.5.8** — speed kept on the fly: the game rewrites the walk speed on every sprint start /
   stop (sprint 450, walk back to 187), so the raw value is raised before each TrySprint /
   StopSprint / CheckWalkSpeed (walk 202, sprint 486 at +8%). Host's own character only.

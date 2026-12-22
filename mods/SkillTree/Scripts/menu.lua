@@ -187,10 +187,10 @@ function tween(st, en, from, to, seconds, slide, onDone)
     if slide then pcall(function() w:SetRenderTranslation({ X = 0.0, Y = slide }) end) end
     local t0 = os.clock()
     local finished = false
-    LoopAsync(15, function()
+    -- v0.5.9: game thread timer (every), same 15 ms steps
+    every(15, function()
         if finished or st.animGen ~= gen then return true end
-        ExecuteInGameThread(function()
-            if finished or st.animGen ~= gen then return end
+        do
             local x = live(en)
             local t = seconds > 0 and math.min(1.0, (os.clock() - t0) / seconds) or 1.0
             local e = t   -- v0.2.4: linear, like the game's page fades
@@ -202,9 +202,9 @@ function tween(st, en, from, to, seconds, slide, onDone)
                 finished = true
                 if onDone then local ok, err = pcall(onDone) if not ok then logErr("transition", err) end end
             end
-        end)
+        end
         return finished
-    end)
+    end, "transition")
 end
 
 -- v0.2.6: the U.Credits wallet (WBP_WalletOverlay, top right) on the Skills page: shown by
@@ -723,11 +723,10 @@ function tryHooks()
 end
 
 log("SkillTree v%s loaded. Log: %s", VERSION, LOG_PATH)
-LoopAsync(cfg.hookRetrySeconds * 1000, function()
+log(hasGameTimers and "TIMERS: game thread"
+    or "TIMERS: ExecuteInGameThreadWithDelay missing (older UE4SS): old timers (ExecuteWithDelay, LoopAsync)")
+every(cfg.hookRetrySeconds * 1000, function()
     if ST.hooksDone then return true end   -- hooks in: the loop stops for good
-    ExecuteInGameThread(function()
-        local ok, err = pcall(tryHooks)
-        if not ok then logErr("hooks", err) end
-    end)
+    tryHooks()
     return false
-end)
+end, "hooks")

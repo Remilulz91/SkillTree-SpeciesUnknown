@@ -222,16 +222,11 @@ function onCharacterCreated(obj)
     local e = entry(obj)
     if not e or (e.path or ""):find("Default__", 1, true) then return end
     ExecuteInGameThread(function() timed("effects", function() applyAll(e, "early") end) end)
-    ExecuteWithDelay(2000, function()
-        ExecuteInGameThread(function() timed("effects", function() applyAll(e, "spawn") end) end)
-    end)
-    ExecuteWithDelay(7000, function()
-        ExecuteInGameThread(function() timed("effects", function() applyAll(e, "check") end) end)
-    end)
+    -- v0.5.9: game thread timers (later), same delays
+    later(2000, function() timed("effects", function() applyAll(e, "spawn") end) end, "effects")
+    later(7000, function() timed("effects", function() applyAll(e, "check") end) end, "effects")
     if bonusSpeed() > 0 then
-        ExecuteWithDelay(30000, function()
-            ExecuteInGameThread(function() timed("effects", function() applyAll(e, "late") end) end)
-        end)
+        later(30000, function() timed("effects", function() applyAll(e, "late") end) end, "effects")
     end
 end
 

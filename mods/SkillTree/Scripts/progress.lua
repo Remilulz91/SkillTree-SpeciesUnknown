@@ -334,12 +334,10 @@ local function missionDump(gs, args)
     if not ok then log("DUMP details failed: %s", tostring(err)) end
     local s1 = dumpObject("game state", gs)
     local s2 = dumpObject("game mode", gm)
-    ExecuteWithDelay(3000, function()
-        ExecuteInGameThread(function()
-            dumpChanges("game state", s1)
-            dumpChanges("game mode", s2)
-        end)
-    end)
+    later(3000, function()   -- v0.5.9: game thread timer
+        dumpChanges("game state", s1)
+        dumpChanges("game mode", s2)
+    end, "dump")
 end
 
 -- v0.3.4: the contract asks for one objective (Contract.ContractType) and the game ends with what

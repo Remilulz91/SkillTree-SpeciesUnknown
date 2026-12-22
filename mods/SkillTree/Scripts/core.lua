@@ -89,6 +89,57 @@ function timed(name, fn, slowMs)
 end
 
 ---------------------------------------------------------------------------
+-- Timers, on the game's own thread (v0.5.9)
+---------------------------------------------------------------------------
+-- ExecuteWithDelay and LoopAsync run their callback on another thread, with the same Lua memory
+-- as the hooks: when both run at the same moment the game crashes in UE4SS.dll (seen with
+-- MysteryContract v0.4.0, crash dump). An ExecuteInGameThread inside does not help: the outer
+-- callback still runs on the other thread. ExecuteInGameThreadWithDelay runs on the game thread.
+-- Older UE4SS without it: the old timers are kept as a fallback.
+hasGameTimers = type(ExecuteInGameThreadWithDelay) == "function"
+
+-- fn once, in ms milliseconds, on the game thread
+function later(ms, fn, where)
+    local function run()
+        local ok, err = pcall(fn)
+        if not ok then logErr(where or "timer", err) end
+    end
+    if hasGameTimers then
+        local ok, err = pcall(ExecuteInGameThreadWithDelay, ms, run)
+        if ok then return end
+        logErr((where or "timer") .. " (game thread timer)", err)
+    end
+    ExecuteWithDelay(ms, function() ExecuteInGameThread(run) end)
+end
+
+-- fn every ms milliseconds, on the game thread, until it returns true. Each step schedules the
+-- next one at its end, even after an error (pcall): never two steps waiting at once.
+function every(ms, fn, where)
+    if not hasGameTimers then
+        local stop = false
+        LoopAsync(ms, function()
+            if stop then return true end
+            ExecuteInGameThread(function()
+                if stop then return end
+                local ok, done = pcall(fn)
+                if not ok then logErr(where or "loop", done) elseif done == true then stop = true end
+            end)
+            return stop
+        end)
+        return
+    end
+    local function step()
+        local ok, done = pcall(fn)
+        if not ok then logErr(where or "loop", done) done = false end
+        if done == true then return end
+        local okT, err = pcall(ExecuteInGameThreadWithDelay, ms, step)
+        if not okT then logErr((where or "loop") .. " (game thread timer)", err) end
+    end
+    local okT, err = pcall(ExecuteInGameThreadWithDelay, ms, step)
+    if not okT then logErr((where or "loop") .. " (game thread timer)", err) end
+end
+
+---------------------------------------------------------------------------
 -- Helpers
 ---------------------------------------------------------------------------
 function safe(f, ...)
