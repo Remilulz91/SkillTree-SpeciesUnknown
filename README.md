@@ -101,6 +101,8 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.6.1** — hit probe (`hitProbe`): the first 6 weapon hits log the target's health before
+  and after, to prove the raised damage is the one dealt.
 - **0.6.0** — Combat: Damage +5% / +10%. Hits are applied by the host's game
   (HitActor(Server) / HitActorMultiple(Server)) with its copy of the weapon's Damage, raised just
   before each hit (new raw values after an upgrade or a new weapon raised again): the whole crew

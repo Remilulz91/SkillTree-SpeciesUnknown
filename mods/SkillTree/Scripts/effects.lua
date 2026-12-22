@@ -249,7 +249,53 @@ WEAPON_CLASS = "/Game/Weapon/Weapon_Base.Weapon_Base_C"
 EFFECTS.weapons = {}      -- weapon address -> { raw, set }
 EFFECTS.weaponLogs = {}   -- weapon class -> lines logged
 
-local function onWeaponHit(fname, ctx)
+-- v0.6.1: proof that the raised damage is the one dealt: the first hits (cfg.hitProbe) log the
+-- target's health before the hit and on the next frame. The target comes from the HitResult
+-- (its Component's owner); the monster's health name is tried among a few usual names.
+local HEALTH_NAMES = { "Health", "HP", "Life", "CurrentHealth", "CurrentHP" }
+EFFECTS.hitLogs = 0
+
+local function targetOf(hitParam)
+    local hit = safe(function() return hitParam:get() end)
+    if hit == nil then return nil end
+    local comp = safe(function() return hit.Component end)
+    if comp ~= nil and safe(function() return comp.Get ~= nil end) then comp = safe(function() return comp:Get() end) end
+    local actor = valid(comp) and safe(function() return comp:GetOwner() end) or nil
+    if valid(actor) then return actor end
+    local h = safe(function() return hit.HitObjectHandle end)
+    actor = h and safe(function() return h.Actor end)
+    if actor ~= nil and safe(function() return actor.Get ~= nil end) then actor = safe(function() return actor:Get() end) end
+    return valid(actor) and actor or nil
+end
+
+local function healthOf(o)
+    for _, n in ipairs(HEALTH_NAMES) do
+        local v = num(readProp(o, n))
+        if v then return v, n end
+    end
+    return nil
+end
+
+local function probeHit(fname, w, hitParam)
+    if not cfg.hitProbe or EFFECTS.hitLogs >= 6 or not hitParam then return end
+    local target = targetOf(hitParam)
+    if not target then return end
+    EFFECTS.hitLogs = EFFECTS.hitLogs + 1
+    local before, hname = healthOf(target)
+    local dmg = num(readProp(w, "Damage")) or -1
+    local cls = className(w) or "?"
+    local tname = shortName(target) or "?"
+    local e = entry(target)
+    ExecuteInGameThread(function()
+        local o = live(e)
+        local after = o and healthOf(o) or nil
+        log("HIT: %s (%s) damage %.2f on %s: %s %s -> %s%s", cls, fname, dmg, tname, hname or "health ?",
+            before and string.format("%.2f", before) or "?", after and string.format("%.2f", after) or (o and "?" or "gone"),
+            (before and after) and string.format(" (lost %.2f)", before - after) or "")
+    end)
+end
+
+local function onWeaponHit(fname, ctx, hitParam)
     local bonus = bonusDamage()
     if bonus <= 0 then return end
     local w = safe(function() return ctx:get() end)
@@ -272,6 +318,7 @@ local function onWeaponHit(fname, ctx)
                 math.floor(bonus * 100 + 0.5))
         end
     end
+    if fname == "HitActor" or fname == "HitActor(Server)" then probeHit(fname, w, hitParam) end
 end
 
 function hookWeapons()
@@ -279,7 +326,7 @@ function hookWeapons()
     EFFECTS.weaponsHooked = true
     local ok = 0
     for _, fname in ipairs({ "HitActor(Server)", "HitActorMultiple(Server)", "HitActor", "HitActorMultiple" }) do
-        if pcall(RegisterHook, WEAPON_CLASS .. ":" .. fname, function(ctx) onWeaponHit(fname, ctx) end) then
+        if pcall(RegisterHook, WEAPON_CLASS .. ":" .. fname, function(ctx, hitParam) onWeaponHit(fname, ctx, hitParam) end) then
             ok = ok + 1
         end
     end
