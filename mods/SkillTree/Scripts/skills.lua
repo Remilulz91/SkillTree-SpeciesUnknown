@@ -49,10 +49,12 @@ BRANCHES = {
           text = { "5% more damage again (+10% in all).",
                    "Encore 5 % de dégâts en plus (+10 % au total)." } },
     } },
-    { key = "mobility", group = "crew", name = { "Mobility", "Mobilité" }, skills = {
+    -- v0.5.11: Host group. Each player's own game moves his character and rewrites its speed on
+    -- every sprint: the host's mod can only speed up the host (measured in v0.5.8).
+    { key = "mobility", group = "host", name = { "Mobility", "Mobilité" }, skills = {
         { key = "speed1", label = { "Speed +4%", "Vitesse +4 %" },
-          text = { "The crew moves 4% faster.",
-                   "L'équipage se déplace 4 % plus vite." } },
+          text = { "The host walks and sprints 4% faster.",
+                   "L'hôte marche et sprinte 4 % plus vite." } },
         { key = "speed2", label = { "Speed +4%", "Vitesse +4 %" },
           text = { "4% faster again (+8% in all).",
                    "Encore 4 % plus vite (+8 % au total)." } },

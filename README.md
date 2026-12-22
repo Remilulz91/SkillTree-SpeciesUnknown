@@ -38,7 +38,7 @@ Skills of a branch unlock in order; each costs **1 point + U.Credits** (2 000 / 
 10 000 by rank, inside the game's own upgrade prices). **1 point per successful mission, 8 at most**
 for 13 skills: you pick a specialisation. Respec in the lobby gives the points back, not the credits.
 
-| CREW — Survival | CREW — Combat | CREW — Mobility | HOST — Stamina |
+| CREW — Survival | CREW — Combat | HOST — Mobility | HOST — Stamina |
 |---|---|---|---|
 | Max HP +10 | Spread -10% | Speed +4% | Recovery +15% |
 | Damage taken -5% | Damage +5% | Speed +4% | Use -10% |
@@ -64,10 +64,9 @@ for 13 skills: you pick a specialisation. Respec in the lobby gives the points b
   cut part back right after the hit. A hit that kills is therefore not reduced: with 48 HP, a
   50 damage hit kills even though 47.5 would have left the player alive. Only "just lethal"
   hits are concerned; to look at again if players report it.
-- **Speed (Mobility), other players:** each player's own game moves his character (the game
-  rewrites the walk speed on every sprint), so the host's mod can only speed up the host. In a
-  game with friends, the Mobility skills apply to the host alone, unless the bonus can be sent
-  another way (to look at in the multiplayer tests).
+- **Speed (Mobility) is a Host skill:** each player's own game moves his character (the game
+  rewrites the walk speed on every sprint), so the host's mod can only speed up the host. The
+  branch moved from Crew to Host in 0.5.11.
 - **Max HP, other players (to test):** their game raises their health from 100 to 120 when it
   receives the host's value, which may show the game's healing flash on their screen once,
   when they land.
@@ -102,6 +101,8 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.5.11** — Mobility moved from the Crew group to the Host group (next to Stamina): the host's
+  mod can only speed up the host. Its texts say so; the page shows 2 Crew and 2 Host columns.
 - **0.5.10** — fix: B / Backspace did nothing after the menu had been closed with Escape while
   the Skills page was open (that old menu stayed marked open and could be picked instead of the
   one on screen). The back key now looks for the open page whose menu is on screen.
