@@ -32,6 +32,9 @@
 --   Walk speed stayed at 187 with SpeedMultiplier + CheckWalkSpeed. The flash came from health,
 --   so OnRep_SpeedMultiplier is called again (speedOnRep, on). If the walk speed still has not
 --   moved 0.5 s later, the game's WalkSpeedMultiplier (1.10) is raised instead (plan B, logged).
+-- v0.5.8
+--   Speed kept on the fly before each TrySprint / StopSprint / CheckWalkSpeed (the game rewrites
+--   DesiredWalkSpeed on every sprint change): walk and sprint +4% / +8%, host's own character.
 -- v0.5.7
 --   Sprint probe: watches the movement speed itself (no "sprinting" line in v0.5.6).
 -- v0.5.6
@@ -45,7 +48,7 @@
 --   DesiredWalkSpeed itself, plan C the movement's MaxWalkSpeed if still 187. Sprint probe: the
 --   walk speed is logged after the first sprints, and 30 s after landing (reset by the game?).
 
-EFFECTS = { pawns = {}, traceHooked = false, armorHooked = false, armorMode = "param", armorChecks = 0 }
+EFFECTS = { pawns = {}, speedPawns = {}, sprintLogs = 0, traceHooked = false, armorHooked = false, armorMode = "param", armorChecks = 0 }
 
 CHARACTER_CLASS = "/Game/Blueprints/Player/BP_Character.BP_Character_C"
 PARENT_CLASS = "/Game/Blueprints/Player/BP_ParentCharacter.BP_ParentCharacter_C"
@@ -97,33 +100,78 @@ end
 -- = 187), raised and applied by the game's CheckWalkSpeed (measured: 187 -> 202, still 202 30 s
 -- later). SpeedMultiplier / WalkSpeedMultiplier are no longer touched (no effect on the speed).
 -- Plan C (movement's MaxWalkSpeed) only if the walk speed has not moved 0.5 s later.
-local function applySpeed(pawn, st)
+-- v0.5.8: the game rewrites DesiredWalkSpeed itself on every sprint start / stop (measured:
+-- TrySprint 450, StopSprint back to 187 = 170 x 1.10), so a value set once is lost at the first
+-- sprint. The speed is now kept on the fly: TrySprint / StopSprint / CheckWalkSpeed run about
+-- every frame, and before each the raw value the game wrote is raised (walk 187 -> 202, sprint
+-- 450 -> 486 at +8%). No timer, no object search: a read and two writes.
+-- Only the host's OWN character (locally controlled): another player's game moves him with its
+-- own speed, and a different speed on the host would pull him back (corrections).
+local function keepSpeed(o, st)
     local bonus = bonusSpeed()
-    local dw = num(readProp(pawn, "DesiredWalkSpeed"))
-    if not dw then log("EFFECTS: %s DesiredWalkSpeed unreadable", shortName(pawn)) return false end
-    if not st.desiredBase then st.desiredBase = dw end
-    local want = st.desiredBase * (1 + bonus)
-    if math.abs(dw - want) < 0.05 then return false end
+    if bonus <= 0 then return end
+    local d = num(readProp(o, "DesiredWalkSpeed"))
+    if not d then return end
+    if not st.lastSet or math.abs(d - st.lastSet) > 0.05 then
+        st.lastRaw = d
+        st.lastSet = d * (1 + bonus)
+        pcall(function() o.DesiredWalkSpeed = st.lastSet end)
+    end
+    local w, mv = maxWalk(o)
+    if w and st.lastRaw and math.abs(w - st.lastRaw) < 0.5 then
+        pcall(function() mv.MaxWalkSpeed = st.lastSet end)
+    end
+end
+
+local function addrOf(o) return safe(function() return o:GetAddress() end) end
+
+local function onSpeedEvent(fname, ctx)
+    local o = safe(function() return ctx:get() end)
+    if not valid(o) then return end
+    local st = EFFECTS.speedPawns[addrOf(o) or 0]
+    if not st then return end
+    -- the probe reads first: what the game left since the last call, i.e. the speed the
+    -- movement really used (if the game rewrote its raw value every frame, it shows here)
+    if cfg.sprintProbe and EFFECTS.sprintLogs < 8 then
+        local w = maxWalk(o)
+        if w and not (EFFECTS.lastWalk and math.abs(w - EFFECTS.lastWalk) < 1) then
+            EFFECTS.lastWalk = w
+            EFFECTS.sprintLogs = EFFECTS.sprintLogs + 1
+            log("SPRINT: %s, sprinting %s: %s", fname, tostring(readProp(o, "IsSprinting_0")), moveText(o))
+        end
+    end
+    keepSpeed(o, st)
+end
+
+function hookSpeed()
+    if EFFECTS.speedHooked then return end
+    EFFECTS.speedHooked = true
+    local ok = 0
+    for _, fname in ipairs({ "TrySprint", "StopSprint", "CheckWalkSpeed" }) do
+        local cls = fname == "CheckWalkSpeed" and PARENT_CLASS or CHARACTER_CLASS
+        if pcall(RegisterHook, cls .. ":" .. fname, function(ctx) onSpeedEvent(fname, ctx) end) then ok = ok + 1 end
+    end
+    log("EFFECTS: speed hooks in (%d / 3: sprint start, sprint stop, walk speed)", ok)
+end
+
+local function applySpeed(pawn, st)
+    if not st.speedOn then
+        local local_ = safe(function() return pawn:IsLocallyControlled() end)
+        if local_ ~= true then
+            dlog("EFFECTS: %s is another player's character: speed left to his game", shortName(pawn))
+            return false
+        end
+        st.speedOn = true
+        EFFECTS.speedPawns = {}   -- one own character at a time (a new one after a respawn)
+        EFFECTS.speedPawns[addrOf(pawn) or 0] = st
+        hookSpeed()
+    end
     local before = moveText(pawn)
-    local w0 = maxWalk(pawn)
-    pcall(function() pawn.DesiredWalkSpeed = want end)
-    local okCheck = pcall(function() pawn:CheckWalkSpeed() end)
-    log("EFFECTS: %s DesiredWalkSpeed %.1f -> %.1f (+%d%%, CheckWalkSpeed %s): before %s", shortName(pawn), dw,
-        num(readProp(pawn, "DesiredWalkSpeed")) or -1, math.floor(bonus * 100 + 0.5), okCheck and "ok" or "failed", before)
-    local e = entry(pawn)
-    ExecuteWithDelay(500, function()
-        ExecuteInGameThread(function()
-            local o = live(e)
-            if not o then return end
-            local w, mv = maxWalk(o)
-            log("EFFECTS: %s speed 0.5 s later: %s", shortName(o), moveText(o))
-            if not w0 or not w or math.abs(w - w0) > 0.5 or not cfg.speedPlanB then return end
-            pcall(function() mv.MaxWalkSpeed = w0 * (1 + bonus) end)
-            st.planC = true
-            log("EFFECTS: %s plan C: MaxWalkSpeed %.1f -> %.1f", shortName(o), w, num(readProp(mv, "MaxWalkSpeed")) or -1)
-        end)
-    end)
-    return true
+    keepSpeed(pawn, st)
+    pcall(function() pawn:CheckWalkSpeed() end)
+    log("EFFECTS: %s speed +%d%%: before %s, now %s", shortName(pawn),
+        math.floor(bonusSpeed() * 100 + 0.5), before, moveText(pawn))
+    return false
 end
 
 ---------------------------------------------------------------------------
@@ -165,12 +213,8 @@ local function applyAll(e, why)
         if changed and st.healthSet then log("EFFECTS: the game had reset MaxHealth (%s): applied again", why) end
         if changed then st.healthSet = true end
     end
-    if bonusSpeed() > 0 and why ~= "early" then
-        local changed = applySpeed(pawn, st)
-        if changed and st.speedSet then log("EFFECTS: the game had reset SpeedMultiplier (%s): applied again", why) end
-        if changed then st.speedSet = true end
-    end
-    if why == "spawn" then hookDamageTrace() hookArmor() hookSprintProbe() end
+    if bonusSpeed() > 0 and why == "spawn" then applySpeed(pawn, st) end
+    if why == "spawn" then hookDamageTrace() hookArmor() end
     if why == "late" then log("EFFECTS: %s speed 30 s after landing: %s", shortName(pawn), moveText(pawn)) end
 end
 
@@ -237,33 +281,6 @@ function hookArmor()
     local ok, err = pcall(RegisterHook, PARENT_CLASS .. ":CheckDamage", onCheckDamage)
     log(ok and "EFFECTS: damage taken hook in (CheckDamage, -%d%% now)" or "EFFECTS: damage hook failed: %s",
         ok and math.floor(damageCut() * 100 + 0.5) or tostring(err))
-end
-
----------------------------------------------------------------------------
--- Sprint probe (v0.5.4): walk speed 0.3 s after the first sprints start / stop
----------------------------------------------------------------------------
-function hookSprintProbe()
-    if EFFECTS.sprintHooked or bonusSpeed() <= 0 or not cfg.sprintProbe then return end
-    EFFECTS.sprintHooked = true
-    EFFECTS.sprintLogs = 0
-    -- v0.5.6: the game calls StopSprint about every frame. v0.5.5 queued a delayed read on each
-    -- call: thousands of timers, and the game closed. Now nothing is queued: the hook reads the
-    -- sprint state right away, and does nothing at all once 8 changes are logged.
-    for _, fname in ipairs({ "TrySprint", "StopSprint" }) do
-        pcall(RegisterHook, CHARACTER_CLASS .. ":" .. fname, function(ctx)
-            if EFFECTS.sprintLogs >= 8 then return end
-            local o = safe(function() return ctx:get() end)
-            if not valid(o) then return end
-            -- v0.5.7: no "sprinting" line came in v0.5.6: the movement speed itself is watched
-            -- (a change of 1 or more is logged), with both sprint flags of the game
-            local w = maxWalk(o)
-            if not w or (EFFECTS.lastWalk and math.abs(w - EFFECTS.lastWalk) < 1) then return end
-            EFFECTS.lastWalk = w
-            EFFECTS.sprintLogs = EFFECTS.sprintLogs + 1
-            log("SPRINT: %s, IsSprinting %s, IsSprinting_0 %s: %s", fname, tostring(readProp(o, "IsSprinting")),
-                tostring(readProp(o, "IsSprinting_0")), moveText(o))
-        end)
-    end
 end
 
 ---------------------------------------------------------------------------

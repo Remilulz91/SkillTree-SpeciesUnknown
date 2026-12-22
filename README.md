@@ -64,6 +64,10 @@ for 13 skills: you pick a specialisation. Respec in the lobby gives the points b
   cut part back right after the hit. A hit that kills is therefore not reduced: with 48 HP, a
   50 damage hit kills even though 47.5 would have left the player alive. Only "just lethal"
   hits are concerned; to look at again if players report it.
+- **Speed (Mobility), other players:** each player's own game moves his character (the game
+  rewrites the walk speed on every sprint), so the host's mod can only speed up the host. In a
+  game with friends, the Mobility skills apply to the host alone, unless the bonus can be sent
+  another way (to look at in the multiplayer tests).
 - **Max HP, other players (to test):** their game raises their health from 100 to 120 when it
   receives the host's value, which may show the game's healing flash on their screen once,
   when they land.
@@ -98,6 +102,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.5.8** — speed kept on the fly: the game rewrites the walk speed on every sprint start /
+  stop (sprint 450, walk back to 187), so the raw value is raised before each TrySprint /
+  StopSprint / CheckWalkSpeed (walk 202, sprint 486 at +8%). Host's own character only.
 - **0.5.7** — sprint probe watches the movement speed itself (changes of 1 or more).
 - **0.5.6** — fix: the game closed after landing. The 0.5.5 sprint probe queued a timer on every
   StopSprint call (the game calls it about every frame); it now reads at once and queues nothing.
