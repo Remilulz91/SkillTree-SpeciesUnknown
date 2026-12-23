@@ -35,16 +35,13 @@ BRANCHES = {
           text = { "5% less damage again (-10% in all).",
                    "Encore 5 % de dégâts en moins (-10 % au total)." } },
     } },
+    -- v0.7.0: Combat keeps the damage (applied by the host's game for every shot of the crew,
+    -- proven in v0.6.4); spread and max ammo moved to the Host's Weapons branch (each shooter's
+    -- own game aims and keeps his magazine). Keys unchanged: saves stay valid.
     { key = "combat", group = "crew", name = { "Combat", "Combat" }, skills = {
-        { key = "spread1", label = { "Spread -10%", "Dispersion -10 %" },
-          text = { "The crew's weapons spread 10% less: tighter groups.",
-                   "Les armes de l'équipage dispersent 10 % de moins : des tirs plus groupés." } },
         { key = "damage1", label = { "Damage +5%", "Dégâts +5 %" },
           text = { "The crew's weapons deal 5% more damage.",
                    "Les armes de l'équipage infligent 5 % de dégâts en plus." } },
-        { key = "ammo1", label = { "Max ammo +15%", "Munitions max +15 %" },
-          text = { "The crew carries 15% more ammunition.",
-                   "L'équipage transporte 15 % de munitions en plus." } },
         { key = "damage2", label = { "Damage +5%", "Dégâts +5 %" },
           text = { "5% more damage again (+10% in all).",
                    "Encore 5 % de dégâts en plus (+10 % au total)." } },
@@ -58,6 +55,14 @@ BRANCHES = {
         { key = "speed2", label = { "Speed +4%", "Vitesse +4 %" },
           text = { "4% faster again (+8% in all).",
                    "Encore 4 % plus vite (+8 % au total)." } },
+    } },
+    { key = "weapons", group = "host", name = { "Weapons", "Armes" }, skills = {
+        { key = "spread1", label = { "Spread -10%", "Dispersion -10 %" },
+          text = { "The host's weapons spread 10% less: tighter groups.",
+                   "Les armes de l'hôte dispersent 10 % de moins : des tirs plus groupés." } },
+        { key = "ammo1", label = { "Max ammo +15%", "Munitions max +15 %" },
+          text = { "The host's magazines and ammo reserve hold 15% more.",
+                   "Les chargeurs et la réserve de munitions de l'hôte contiennent 15 % de plus." } },
     } },
     { key = "stamina", group = "host", name = { "Stamina", "Endurance" }, skills = {
         { key = "regen1", label = { "Recovery +15%", "Récupération +15 %" },

@@ -75,6 +75,9 @@ function bonusDamage()
     return n
 end
 
+function spreadCut() return SK.owned.spread1 and 0.10 or 0 end
+function ammoBonus() return SK.owned.ammo1 and 0.15 or 0 end
+
 function bonusSpeed()
     local n = 0
     if SK.owned.speed1 then n = n + 0.04 end
@@ -221,7 +224,7 @@ local function applyAll(e, why)
         if changed then st.healthSet = true end
     end
     if bonusSpeed() > 0 and why == "spawn" then applySpeed(pawn, st) end
-    if why == "spawn" then hookDamageTrace() hookArmor() hookWeapons() end
+    if why == "spawn" then hookDamageTrace() hookArmor() hookWeapons() hookAim() end
     if why == "late" then log("EFFECTS: %s speed 30 s after landing: %s", shortName(pawn), moveText(pawn)) end
 end
 
@@ -360,6 +363,87 @@ local function onWeaponHit(fname, ctx, hitParam)
         local target = targetOf(hitParam)
         if target then probeClass(target) end
     end
+end
+
+---------------------------------------------------------------------------
+-- Weapons branch (v0.7.0, Host): Spread -10%, Max ammo +15%
+---------------------------------------------------------------------------
+-- A shot is aimed on the shooter's own machine with his copy of the weapon (spread), and his
+-- copy keeps his magazine: the host's mod can only change the host's own weapons. Just before
+-- each shot of a weapon held by the host's own character (Fire / CE_OnFire), its spread values
+-- are lowered and its ammo maximums raised, like the speed: a new raw value (upgrade) is changed
+-- again, ours is left alone. A weapon the host dropped and another player picked up gets its
+-- game values back at its next shot. No timer.
+local SPREAD_PROPS = { "MaxSpread", "SpreadIntensity", "SpreadShootMin", "SpreadShootMax" }
+local AMMO_PROPS = { "AmmoMax", "AmmoInventoryMax" }
+EFFECTS.aim = {}        -- weapon address -> { prop = { raw, set } }
+EFFECTS.aimLogs = {}    -- weapon class -> lines logged
+
+local function keepProp(w, st, prop, factor, isInt)
+    local v = num(readProp(w, prop))
+    if not v then return nil end
+    local k = st[prop]
+    if k and math.abs(v - k.set) < 0.0001 then return nil end
+    local set = v * factor
+    if isInt then set = math.floor(set + 0.5) end
+    st[prop] = { raw = v, set = set }
+    pcall(function() w[prop] = set end)
+    return string.format("%s %s -> %s", prop, isInt and string.format("%d", v) or string.format("%.3f", v),
+        isInt and string.format("%d", set) or string.format("%.3f", set))
+end
+
+local function restoreProps(w, st)
+    for prop, k in pairs(st) do
+        local v = num(readProp(w, prop))
+        if v and math.abs(v - k.set) < 0.0001 then pcall(function() w[prop] = k.raw end) end
+    end
+end
+
+local function onWeaponFire(fname, ctx)
+    local w = safe(function() return ctx:get() end)
+    if not valid(w) then return end
+    local addr = safe(function() return w:GetAddress() end) or 0
+    local st = EFFECTS.aim[addr]
+    local pawn = readProp(w, "PawnOwner")
+    local mine = valid(pawn) and safe(function() return pawn:IsLocallyControlled() end) == true
+        and safe(function() return pawn:HasAuthority() end) == true
+    if not mine then
+        if st then restoreProps(w, st) EFFECTS.aim[addr] = nil end
+        return
+    end
+    if not st then st = {} EFFECTS.aim[addr] = st end
+    local changes = {}
+    if spreadCut() > 0 then
+        for _, p in ipairs(SPREAD_PROPS) do
+            local c = keepProp(w, st, p, 1 - spreadCut(), false)
+            if c then changes[#changes + 1] = c end
+        end
+    end
+    if ammoBonus() > 0 then
+        for _, p in ipairs(AMMO_PROPS) do
+            local c = keepProp(w, st, p, 1 + ammoBonus(), true)
+            if c then changes[#changes + 1] = c end
+        end
+    end
+    if #changes > 0 then
+        local cls = className(w) or "?"
+        local n = EFFECTS.aimLogs[cls] or 0
+        if n < 3 or cfg.debugLogs then
+            EFFECTS.aimLogs[cls] = n + 1
+            log("AIM: %s (%s): %s", cls, fname, table.concat(changes, ", "))
+        end
+    end
+end
+
+function hookAim()
+    if EFFECTS.aimHooked or (spreadCut() <= 0 and ammoBonus() <= 0) then return end
+    EFFECTS.aimHooked = true
+    local ok = 0
+    for _, fname in ipairs({ "Fire", "CE_OnFire" }) do
+        if pcall(RegisterHook, WEAPON_CLASS .. ":" .. fname, function(ctx) onWeaponFire(fname, ctx) end) then ok = ok + 1 end
+    end
+    log("EFFECTS: host weapon hooks in (%d / 2: spread -%d%%, max ammo +%d%%)", ok,
+        math.floor(spreadCut() * 100 + 0.5), math.floor(ammoBonus() * 100 + 0.5))
 end
 
 -- v0.6.2: weapons that do not go through HitActor (flamethrower, laser, electric, cryo... to
@@ -510,5 +594,5 @@ if not okWeapons then log("EFFECTS: weapon watch failed (damage raised on hits o
 local okNotify, errNotify = pcall(NotifyOnNewObject, CHARACTER_CLASS, function(obj)
     onCharacterCreated(obj)
 end)
-log(okNotify and "EFFECTS: watching mission characters (max HP, damage taken, speed, weapon damage)" or "EFFECTS: watch failed: %s",
+log(okNotify and "EFFECTS: watching mission characters (max HP, damage taken, speed, weapon damage, spread, ammo)" or "EFFECTS: watch failed: %s",
     tostring(errNotify))

@@ -38,12 +38,12 @@ Skills of a branch unlock in order; each costs **1 point + U.Credits** (2 000 / 
 10 000 by rank, inside the game's own upgrade prices). **1 point per successful mission, 8 at most**
 for 13 skills: you pick a specialisation. Respec in the lobby gives the points back, not the credits.
 
-| CREW — Survival | CREW — Combat | HOST — Mobility | HOST — Stamina |
-|---|---|---|---|
-| Max HP +10 | Spread -10% | Speed +4% | Recovery +15% |
-| Damage taken -5% | Damage +5% | Speed +4% | Use -10% |
-| Max HP +10 | Max ammo +15% | | Slide +10% |
-| Damage taken -5% | Damage +5% | | |
+| CREW — Survival | CREW — Combat | HOST — Mobility | HOST — Weapons | HOST — Stamina |
+|---|---|---|---|---|
+| Max HP +10 | Damage +5% | Speed +4% | Spread -10% | Recovery +15% |
+| Damage taken -5% | Damage +5% | Speed +4% | Max ammo +15% | Use -10% |
+| Max HP +10 | | | | Slide +10% |
+| Damage taken -5% | | | | |
 
 ## Points, purchases, save (0.3)
 
@@ -101,6 +101,11 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.7.0** — tree reorganised (13 skills): Combat keeps Damage +5% / +5% (the host's game
+  applies the crew's hits, proven: a moray received 14.70 from a 14 → 14.70 pistol); Spread -10%
+  and Max ammo +15% moved to a new Host branch, Weapons (aimed and kept on each shooter's own
+  machine). They are applied to the host's own weapons just before each shot (Fire / CE_OnFire),
+  given back if another player picks the weapon up. Hit probe off by default.
 - **0.6.4** — hit probe: the engine's damage functions are not used for monsters. At the first
   hit on a kind of monster, its own damage / health / hit functions are hooked and their first
   calls logged with their values.

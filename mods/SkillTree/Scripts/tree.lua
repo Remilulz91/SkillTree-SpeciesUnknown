@@ -4,8 +4,8 @@
 --
 --   Points: 0 / 8
 --   CREW                        ‖  HOST
---   Survival     Combat         ‖  Mobility     Stamina
---   [skill]      [skill]        ‖  [skill]      [skill]
+--   Survival     Combat         ‖  Mobility     Weapons      Stamina
+--   [skill]      [skill]        ‖  [skill]      [skill]      [skill]
 --   ...                         ‖  note: host only
 --   ---------------------------------------------------------------
 --   info: the selected skill (effect, who gets it, cost, state)
@@ -22,7 +22,7 @@ ROMAN = { "I", "II", "III", "IV" }
 WHITE = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
 -- v0.2.2: bigger, closer to the game's own pages
 -- v0.2.5 (measured with SkillTreeDiag v0.5 on CHALLENGES / TUTORIALS): no fixed width any more,
--- the columns share the page width like the game's pages (Fill by number of columns: crew 2, host 2 since v0.5.11) so the tree
+-- the columns share the page width like the game's pages (Fill by number of columns: crew 2, host 3 since v0.7.0) so the tree
 -- follows any resolution / aspect ratio; buttons 80 high like TUTORIALS', font 22 like the menu's.
 TREE = {
     nodeHeight = 80, nodeFont = 22,
