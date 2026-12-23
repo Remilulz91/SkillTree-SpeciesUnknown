@@ -101,6 +101,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.6.4** — hit probe: the engine's damage functions are not used for monsters. At the first
+  hit on a kind of monster, its own damage / health / hit functions are hooked and their first
+  calls logged with their values.
 - **0.6.3** — hit probe on the engine's damage functions (ApplyDamage, ApplyPointDamage,
   ApplyRadialDamage): the damage the game really sends for the first 8 weapon hits.
 - **0.6.2** — weapon damage also raised 2 s after the host's game creates a weapon (for the

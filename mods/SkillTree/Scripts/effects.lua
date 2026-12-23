@@ -252,44 +252,80 @@ EFFECTS.weaponLogs = {}   -- weapon class -> lines logged
 -- v0.6.1: proof that the raised damage is the one dealt: the first hits (cfg.hitProbe) log the
 -- target's health before the hit and on the next frame. The target comes from the HitResult
 -- (its Component's owner); the monster's health name is tried among a few usual names.
--- v0.6.3: hit probe. Reading the target's numbers showed nothing (the monsters keep their health
--- elsewhere), so the probe now listens to the engine's own damage functions (ApplyDamage,
--- ApplyPointDamage, ApplyRadialDamage): the value the game really sends, whatever the weapon.
--- First 8 calls caused by a weapon are logged (cfg.hitProbe), then the probe does nothing.
+-- v0.6.4: hit probe. The engine's damage functions are not used for monsters (v0.6.3: no line
+-- while hitting zombies and the specimen). At the first hit on a kind of monster, the probe looks
+-- through its own Blueprint functions for those about damage / health / hits, hooks them, and
+-- logs their first calls with their values: we see the function that takes the weapon's damage
+-- and the value it receives (14.70 with +5% = raised damage used). cfg.hitProbe, capped.
 EFFECTS.hitLogs = 0
+EFFECTS.probedClasses = {}
+EFFECTS.probeHooks = 0
+local PROBE_WORDS = { "damage", "health", "hit", "hurt", "life", "dead", "death", "kill" }
 
-local APPLY = {
-    -- function, index of BaseDamage, of DamagedActor (nil: radial), of DamageCauser
-    { "ApplyDamage", 2, 1, 4 },
-    { "ApplyPointDamage", 2, 1, 6 },
-    { "ApplyRadialDamage", 2, nil, 7 },
-}
-
-local function onApply(def, ...)
-    if EFFECTS.hitLogs >= 8 then return end
-    local args = { ... }
-    local causer = args[def[4]] and safe(function() return args[def[4]]:get() end)
-    if not valid(causer) then return end
-    local cls = className(causer) or "?"
-    local isWeapon = safe(function() return causer:IsA(StaticFindObject(WEAPON_CLASS)) end)
-    if isWeapon ~= true then return end
-    EFFECTS.hitLogs = EFFECTS.hitLogs + 1
-    local dmg = num(safe(function() return args[def[2]]:get() end))
-    local target = def[3] and safe(function() return args[def[3]]:get() end) or nil
-    log("HIT: %s %s %.2f on %s (weapon Damage %.2f)", cls, def[1], dmg or -1,
-        valid(target) and shortName(target) or "area", num(readProp(causer, "Damage")) or -1)
+local function targetOf(hitParam)
+    local hit = safe(function() return hitParam:get() end)
+    if hit == nil then return nil end
+    local comp = safe(function() return hit.Component end)
+    if comp ~= nil and safe(function() return comp.Get ~= nil end) then comp = safe(function() return comp:Get() end) end
+    local actor = valid(comp) and safe(function() return comp:GetOwner() end) or nil
+    if valid(actor) then return actor end
+    local h = safe(function() return hit.HitObjectHandle end)
+    actor = h and safe(function() return h.Actor end)
+    if actor ~= nil and safe(function() return actor.Get ~= nil end) then actor = safe(function() return actor:Get() end) end
+    return valid(actor) and actor or nil
 end
 
-local function hookHitProbe()
-    if EFFECTS.probeHooked or not cfg.hitProbe then return end
-    EFFECTS.probeHooked = true
-    local ok = 0
-    for _, def in ipairs(APPLY) do
-        if pcall(RegisterHook, "/Script/Engine.GameplayStatics:" .. def[1], function(ctx, ...) onApply(def, ...) end) then
-            ok = ok + 1
-        end
+local function valueText(p)
+    local v = safe(function() return p:get() end)
+    if type(v) == "number" then return (v == math.floor(v)) and string.format("%d", v) or string.format("%.2f", v) end
+    if type(v) == "boolean" then return tostring(v) end
+    if type(v) == "userdata" and safe(function() return v.GetFullName ~= nil end) then
+        return valid(v) and (shortName(v) or "?") or "None"
     end
-    log("EFFECTS: hit probe in (%d / 3 engine damage functions)", ok)
+    return "_"
+end
+
+local function probeClass(target)
+    local cls = safe(function() return target:GetClass() end)
+    local cname = className(target) or "?"
+    if not valid(cls) or EFFECTS.probedClasses[cname] then return end
+    EFFECTS.probedClasses[cname] = true
+    local names = {}
+    local guard = 0
+    while valid(cls) and guard < 8 and EFFECTS.probeHooks < 40 do
+        guard = guard + 1
+        local cfull = safe(function() return cls:GetFullName() end) or ""
+        if cfull:find("/Script/", 1, true) then break end
+        safe(function()
+            cls:ForEachFunction(function(f)
+                if EFFECTS.probeHooks >= 40 then return true end
+                local fname = shortName(f) or ""
+                local low = fname:lower()
+                local match = false
+                for _, w in ipairs(PROBE_WORDS) do if low:find(w, 1, true) then match = true break end end
+                if not match or low:find("dispatch", 1, true) or low:find("^onrep") then return end
+                local path = (safe(function() return f:GetFullName() end) or ""):gsub("^%S+%s+", "")
+                local owner = shortName(cls) or "?"
+                if pcall(RegisterHook, path, function(ctx, ...)
+                    if EFFECTS.hitLogs >= 16 then return end
+                    EFFECTS.hitLogs = EFFECTS.hitLogs + 1
+                    local args = {}
+                    for i, prm in ipairs({ ... }) do
+                        if i > 5 then break end
+                        args[#args + 1] = valueText(prm)
+                    end
+                    local self = safe(function() return ctx:get() end)
+                    log("HIT: %s:%s (%s) on %s", owner, fname, table.concat(args, ", "),
+                        valid(self) and shortName(self) or "?")
+                end) then
+                    EFFECTS.probeHooks = EFFECTS.probeHooks + 1
+                    names[#names + 1] = owner .. ":" .. fname
+                end
+            end)
+        end)
+        cls = safe(function() return cls:GetSuperStruct() end)
+    end
+    log("HIT: probe on %s: %d function(s): %s", cname, #names, #names > 0 and table.concat(names, ", ") or "none")
 end
 
 -- raise the host's copy of a weapon's damage (a new raw value is raised again, ours is left)
@@ -320,6 +356,10 @@ local function onWeaponHit(fname, ctx, hitParam)
     local w = safe(function() return ctx:get() end)
     if not valid(w) or safe(function() return w:HasAuthority() end) ~= true then return end
     raiseWeapon(w, fname)
+    if cfg.hitProbe and (fname == "HitActor" or fname == "HitActor(Server)") and EFFECTS.probeHooks < 40 then
+        local target = targetOf(hitParam)
+        if target then probeClass(target) end
+    end
 end
 
 -- v0.6.2: weapons that do not go through HitActor (flamethrower, laser, electric, cryo... to
@@ -348,7 +388,6 @@ function hookWeapons()
         end
     end
     log("EFFECTS: weapon damage hooks in (%d / 4, +%d%%)", ok, math.floor(bonusDamage() * 100 + 0.5))
-    hookHitProbe()
 end
 
 ---------------------------------------------------------------------------
