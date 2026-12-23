@@ -252,7 +252,9 @@ EFFECTS.weaponLogs = {}   -- weapon class -> lines logged
 -- v0.6.1: proof that the raised damage is the one dealt: the first hits (cfg.hitProbe) log the
 -- target's health before the hit and on the next frame. The target comes from the HitResult
 -- (its Component's owner); the monster's health name is tried among a few usual names.
-local HEALTH_NAMES = { "Health", "HP", "Life", "CurrentHealth", "CurrentHP" }
+-- v0.6.2: the hit probe could not find the monsters' health under the usual names
+-- (BP_SphereBot_C). It now reads every number of the target's own Blueprint classes before the
+-- hit and on the next frame, and logs those that changed: the health and what the hit took.
 EFFECTS.hitLogs = 0
 
 local function targetOf(hitParam)
@@ -268,12 +270,26 @@ local function targetOf(hitParam)
     return valid(actor) and actor or nil
 end
 
-local function healthOf(o)
-    for _, n in ipairs(HEALTH_NAMES) do
-        local v = num(readProp(o, n))
-        if v then return v, n end
+-- name -> number, for the properties of the object's Blueprint classes (stops at /Script/)
+local function numbersOf(o)
+    local out = {}
+    local cls = safe(function() return o:GetClass() end)
+    local guard = 0
+    while valid(cls) and guard < 8 do
+        guard = guard + 1
+        if (safe(function() return cls:GetFullName() end) or ""):find("/Script/", 1, true) then break end
+        safe(function()
+            cls:ForEachProperty(function(p)
+                local n = shortName(p)
+                if n and not n:find("^Timeline") and not n:find("^K2Node_") and not n:find("^CallFunc_") then
+                    local v = num(readProp(o, n))
+                    if v then out[n] = v end
+                end
+            end)
+        end)
+        cls = safe(function() return cls:GetSuperStruct() end)
     end
-    return nil
+    return out
 end
 
 local function probeHit(fname, w, hitParam)
@@ -281,44 +297,74 @@ local function probeHit(fname, w, hitParam)
     local target = targetOf(hitParam)
     if not target then return end
     EFFECTS.hitLogs = EFFECTS.hitLogs + 1
-    local before, hname = healthOf(target)
+    local before = numbersOf(target)
     local dmg = num(readProp(w, "Damage")) or -1
     local cls = className(w) or "?"
     local tname = shortName(target) or "?"
     local e = entry(target)
     ExecuteInGameThread(function()
         local o = live(e)
-        local after = o and healthOf(o) or nil
-        log("HIT: %s (%s) damage %.2f on %s: %s %s -> %s%s", cls, fname, dmg, tname, hname or "health ?",
-            before and string.format("%.2f", before) or "?", after and string.format("%.2f", after) or (o and "?" or "gone"),
-            (before and after) and string.format(" (lost %.2f)", before - after) or "")
+        if not o then log("HIT: %s damage %.2f on %s: target gone", cls, dmg, tname) return end
+        local after = numbersOf(o)
+        local changes = {}
+        for n, v in pairs(before) do
+            local v2 = after[n]
+            if v2 and math.abs(v2 - v) > 0.001 then
+                changes[#changes + 1] = string.format("%s %.2f -> %.2f", n, v, v2)
+            end
+        end
+        table.sort(changes)
+        log("HIT: %s damage %.2f on %s: %s", cls, dmg, tname,
+            #changes > 0 and table.concat(changes, ", ") or "no number changed on the next frame")
     end)
 end
 
-local function onWeaponHit(fname, ctx, hitParam)
+-- raise the host's copy of a weapon's damage (a new raw value is raised again, ours is left)
+local function raiseWeapon(w, why)
     local bonus = bonusDamage()
     if bonus <= 0 then return end
-    local w = safe(function() return ctx:get() end)
-    if not valid(w) or safe(function() return w:HasAuthority() end) ~= true then return end
     local d = num(readProp(w, "Damage"))
     if not d then return end
     local addr = safe(function() return w:GetAddress() end) or 0
     local st = EFFECTS.weapons[addr]
-    if not st or math.abs(d - st.set) > 0.001 then
-        st = { raw = d, set = d * (1 + bonus) }
-        EFFECTS.weapons[addr] = st
-        pcall(function() w.Damage = st.set end)
-        local cls = className(w) or "?"
-        local n = EFFECTS.weaponLogs[cls] or 0
-        if n < 3 or cfg.debugLogs then
-            EFFECTS.weaponLogs[cls] = n + 1
-            local owner = readProp(w, "PawnOwner")
-            log("WEAPON: %s (%s, %s) damage %.2f -> %.2f (+%d%%)", cls, fname,
-                valid(owner) and shortName(owner) or "?", d, num(readProp(w, "Damage")) or -1,
-                math.floor(bonus * 100 + 0.5))
-        end
+    if st and math.abs(d - st.set) <= 0.001 then return end
+    st = { raw = d, set = d * (1 + bonus) }
+    EFFECTS.weapons[addr] = st
+    pcall(function() w.Damage = st.set end)
+    local cls = className(w) or "?"
+    local n = EFFECTS.weaponLogs[cls] or 0
+    if n < 3 or cfg.debugLogs then
+        EFFECTS.weaponLogs[cls] = n + 1
+        local owner = readProp(w, "PawnOwner")
+        log("WEAPON: %s (%s, %s) damage %.2f -> %.2f (+%d%%)", cls, why,
+            valid(owner) and shortName(owner) or "no owner", d, num(readProp(w, "Damage")) or -1,
+            math.floor(bonus * 100 + 0.5))
     end
-    if fname == "HitActor" or fname == "HitActor(Server)" then probeHit(fname, w, hitParam) end
+end
+
+local function onWeaponHit(fname, ctx, hitParam)
+    if bonusDamage() <= 0 then return end
+    local w = safe(function() return ctx:get() end)
+    if not valid(w) or safe(function() return w:HasAuthority() end) ~= true then return end
+    raiseWeapon(w, fname)
+    -- HitActor(Server) then HitActor run for the same shot: the probe watches HitActor only
+    if fname == "HitActor" then probeHit(fname, w, hitParam) end
+end
+
+-- v0.6.2: weapons that do not go through HitActor (flamethrower, laser, electric, cryo... to
+-- check) get the raise too: 2 s after the host's game creates a weapon, its Damage is raised.
+local function onWeaponCreated(obj)
+    if bonusDamage() <= 0 then return end
+    local e = entry(obj)
+    if not e or (e.path or ""):find("Default__", 1, true) then return end
+    later(2000, function()
+        local w = live(e)
+        if not w then return end
+        local gsl = safe(function() return StaticFindObject("/Script/Engine.Default__GameplayStatics") end)
+        local gm = valid(gsl) and safe(function() return gsl:GetGameMode(w) end) or nil
+        if not valid(gm) or safe(function() return w:HasAuthority() end) ~= true then return end
+        raiseWeapon(w, "created")
+    end, "weapon created")
 end
 
 function hookWeapons()
@@ -448,6 +494,8 @@ end
 ---------------------------------------------------------------------------
 -- Start: the game tells us of every new mission character
 ---------------------------------------------------------------------------
+local okWeapons = pcall(NotifyOnNewObject, WEAPON_CLASS, function(obj) onWeaponCreated(obj) end)
+if not okWeapons then log("EFFECTS: weapon watch failed (damage raised on hits only)") end
 local okNotify, errNotify = pcall(NotifyOnNewObject, CHARACTER_CLASS, function(obj)
     onCharacterCreated(obj)
 end)

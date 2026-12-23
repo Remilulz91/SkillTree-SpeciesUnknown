@@ -101,6 +101,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.6.2** — weapon damage also raised 2 s after the host's game creates a weapon (for the
+  weapons that may not go through HitActor: flamethrower, laser, electric, cryo). Hit probe logs
+  every number of the target that changed (the monsters' health is not under the usual names).
 - **0.6.1** — hit probe (`hitProbe`): the first 6 weapon hits log the target's health before
   and after, to prove the raised damage is the one dealt.
 - **0.6.0** — Combat: Damage +5% / +10%. Hits are applied by the host's game
