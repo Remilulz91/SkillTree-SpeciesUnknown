@@ -386,7 +386,7 @@ EFFECTS.aimLogs = {}    -- weapon class -> lines logged
 
 local function keepProp(w, st, prop, factor, isInt)
     local v = num(readProp(w, prop))
-    if not v then return nil end
+    if not v or v == 0 then return nil end   -- 0: nothing to scale (unused by this weapon)
     local k = st[prop]
     if k and math.abs(v - k.set) < 0.0001 then return nil end
     local set = v * factor
@@ -404,14 +404,9 @@ local function restoreProps(w, st)
     end
 end
 
-local function onWeaponFire(fname, ctx)
-    local w = safe(function() return ctx:get() end)
-    if not valid(w) then return end
+local function applyAim(w, mine, why)
     local addr = safe(function() return w:GetAddress() end) or 0
     local st = EFFECTS.aim[addr]
-    local pawn = readProp(w, "PawnOwner")
-    local mine = valid(pawn) and safe(function() return pawn:IsLocallyControlled() end) == true
-        and safe(function() return pawn:HasAuthority() end) == true
     if not mine then
         if st then restoreProps(w, st) EFFECTS.aim[addr] = nil end
         return
@@ -435,9 +430,67 @@ local function onWeaponFire(fname, ctx)
         local n = EFFECTS.aimLogs[cls] or 0
         if n < 3 or cfg.debugLogs then
             EFFECTS.aimLogs[cls] = n + 1
-            log("AIM: %s (%s): %s", cls, fname, table.concat(changes, ", "))
+            log("AIM: %s (%s): %s", cls, why, table.concat(changes, ", "))
         end
     end
+end
+
+local function isMine(pawn)
+    return valid(pawn) and safe(function() return pawn:IsLocallyControlled() end) == true
+        and safe(function() return pawn:HasAuthority() end) == true
+end
+
+local function onWeaponFire(fname, ctx)
+    local w = safe(function() return ctx:get() end)
+    if not valid(w) then return end
+    applyAim(w, isMine(readProp(w, "PawnOwner")), fname)
+end
+
+-- v0.8.1: the laser and the flamethrower never went through Fire / CE_OnFire (no AIM line for
+-- them in v0.8.0): the weapon is now also changed when a character picks it up
+-- (GrabNewWeapon). Once per weapon class, its ammo-like numbers are logged (AIMPROBE) to see
+-- what these weapons use instead of AmmoMax, if anything.
+local AMMO_WORDS = { "ammo", "fuel", "energy", "battery", "charge", "heat", "gauge", "magazine", "clip", "bullet" }
+EFFECTS.aimProbed = {}
+
+local function probeAmmo(w)
+    local cname = className(w) or "?"
+    if EFFECTS.aimProbed[cname] then return end
+    EFFECTS.aimProbed[cname] = true
+    local found = {}
+    local cls = safe(function() return w:GetClass() end)
+    local guard = 0
+    while valid(cls) and guard < 6 do
+        guard = guard + 1
+        if (safe(function() return cls:GetFullName() end) or ""):find("/Script/", 1, true) then break end
+        safe(function()
+            cls:ForEachProperty(function(p)
+                local n = shortName(p) or ""
+                local low = n:lower()
+                for _, word in ipairs(AMMO_WORDS) do
+                    if low:find(word, 1, true) then
+                        local v = readProp(w, n)
+                        if type(v) == "number" or type(v) == "boolean" then
+                            found[#found + 1] = string.format("%s=%s", n, tostring(v))
+                        end
+                        break
+                    end
+                end
+            end)
+        end)
+        cls = safe(function() return cls:GetSuperStruct() end)
+    end
+    log("AIMPROBE: %s: %s", cname, #found > 0 and table.concat(found, ", ") or "no ammo-like number")
+end
+
+local function onGrabWeapon(ctx, weaponParam)
+    local pawn = safe(function() return ctx:get() end)
+    local w = weaponParam and safe(function() return weaponParam:get() end)
+    if not valid(pawn) or not valid(w) then return end
+    if safe(function() return pawn:HasAuthority() end) ~= true then return end
+    local mine = isMine(pawn)
+    if mine then probeAmmo(w) end
+    applyAim(w, mine, "picked up")
 end
 
 function hookAim()
@@ -447,7 +500,10 @@ function hookAim()
     for _, fname in ipairs({ "Fire", "CE_OnFire" }) do
         if pcall(RegisterHook, WEAPON_CLASS .. ":" .. fname, function(ctx) onWeaponFire(fname, ctx) end) then ok = ok + 1 end
     end
-    log("EFFECTS: host weapon hooks in (%d / 2: spread -%d%%, max ammo +%d%%)", ok,
+    for _, cls in ipairs({ CHARACTER_CLASS, PARENT_CLASS }) do
+        if pcall(RegisterHook, cls .. ":GrabNewWeapon", onGrabWeapon) then ok = ok + 1 end
+    end
+    log("EFFECTS: host weapon hooks in (%d: fire, pick-up; spread -%d%%, max ammo +%d%%)", ok,
         math.floor(spreadCut() * 100 + 0.5), math.floor(ammoBonus() * 100 + 0.5))
 end
 

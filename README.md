@@ -101,6 +101,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.8.1** — Weapons branch: the host's weapons are also changed when picked up
+  (GrabNewWeapon), as the laser and the flamethrower never went through Fire / CE_OnFire. Their
+  ammo-like values are logged once per weapon class ("AIMPROBE").
 - **0.8.0** — Stamina branch (host's own character): Recovery +15% (StaminaIncreaseSpeed),
   Use -10% (StaminaDecreaseSpeed), Slide +10% (SlidingSpeed), kept before each UpdateStamina /
   SlideMovement / BPI_Sliding_StartSliding (new raw values changed again). First changes logged
