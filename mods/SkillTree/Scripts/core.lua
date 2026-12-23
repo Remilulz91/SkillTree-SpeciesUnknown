@@ -20,7 +20,7 @@ default("testPoints", 0)      -- extra points for tests (not saved)
 default("ownedColor", { R = 0.45, G = 1.0, B = 0.55, A = 1.0 })   -- tint of an unlocked skill
 default("healthOnRep", false)   -- v0.4/0.5.1 called OnRep_Health on the host: the healing flash
 default("sprintProbe", true)    -- log the first 8 changes of the movement speed (walk / sprint)
-default("hitProbe", true)       -- log what changes on the target of the first 6 weapon hits (v0.6 tests)
+default("hitProbe", true)       -- log the damage the game sends for the first 8 weapon hits (v0.6 tests)
 default("traceDamage", false)  -- log the damage functions run when a player is hit (v0.4 tests)
 default("missionDump", false)  -- log the game state at the end of a mission (to tell a failed capture)
 default("resetSkills", false) -- true: every launch starts with no point and no skill (tests)

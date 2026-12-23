@@ -252,71 +252,44 @@ EFFECTS.weaponLogs = {}   -- weapon class -> lines logged
 -- v0.6.1: proof that the raised damage is the one dealt: the first hits (cfg.hitProbe) log the
 -- target's health before the hit and on the next frame. The target comes from the HitResult
 -- (its Component's owner); the monster's health name is tried among a few usual names.
--- v0.6.2: the hit probe could not find the monsters' health under the usual names
--- (BP_SphereBot_C). It now reads every number of the target's own Blueprint classes before the
--- hit and on the next frame, and logs those that changed: the health and what the hit took.
+-- v0.6.3: hit probe. Reading the target's numbers showed nothing (the monsters keep their health
+-- elsewhere), so the probe now listens to the engine's own damage functions (ApplyDamage,
+-- ApplyPointDamage, ApplyRadialDamage): the value the game really sends, whatever the weapon.
+-- First 8 calls caused by a weapon are logged (cfg.hitProbe), then the probe does nothing.
 EFFECTS.hitLogs = 0
 
-local function targetOf(hitParam)
-    local hit = safe(function() return hitParam:get() end)
-    if hit == nil then return nil end
-    local comp = safe(function() return hit.Component end)
-    if comp ~= nil and safe(function() return comp.Get ~= nil end) then comp = safe(function() return comp:Get() end) end
-    local actor = valid(comp) and safe(function() return comp:GetOwner() end) or nil
-    if valid(actor) then return actor end
-    local h = safe(function() return hit.HitObjectHandle end)
-    actor = h and safe(function() return h.Actor end)
-    if actor ~= nil and safe(function() return actor.Get ~= nil end) then actor = safe(function() return actor:Get() end) end
-    return valid(actor) and actor or nil
-end
+local APPLY = {
+    -- function, index of BaseDamage, of DamagedActor (nil: radial), of DamageCauser
+    { "ApplyDamage", 2, 1, 4 },
+    { "ApplyPointDamage", 2, 1, 6 },
+    { "ApplyRadialDamage", 2, nil, 7 },
+}
 
--- name -> number, for the properties of the object's Blueprint classes (stops at /Script/)
-local function numbersOf(o)
-    local out = {}
-    local cls = safe(function() return o:GetClass() end)
-    local guard = 0
-    while valid(cls) and guard < 8 do
-        guard = guard + 1
-        if (safe(function() return cls:GetFullName() end) or ""):find("/Script/", 1, true) then break end
-        safe(function()
-            cls:ForEachProperty(function(p)
-                local n = shortName(p)
-                if n and not n:find("^Timeline") and not n:find("^K2Node_") and not n:find("^CallFunc_") then
-                    local v = num(readProp(o, n))
-                    if v then out[n] = v end
-                end
-            end)
-        end)
-        cls = safe(function() return cls:GetSuperStruct() end)
-    end
-    return out
-end
-
-local function probeHit(fname, w, hitParam)
-    if not cfg.hitProbe or EFFECTS.hitLogs >= 6 or not hitParam then return end
-    local target = targetOf(hitParam)
-    if not target then return end
+local function onApply(def, ...)
+    if EFFECTS.hitLogs >= 8 then return end
+    local args = { ... }
+    local causer = args[def[4]] and safe(function() return args[def[4]]:get() end)
+    if not valid(causer) then return end
+    local cls = className(causer) or "?"
+    local isWeapon = safe(function() return causer:IsA(StaticFindObject(WEAPON_CLASS)) end)
+    if isWeapon ~= true then return end
     EFFECTS.hitLogs = EFFECTS.hitLogs + 1
-    local before = numbersOf(target)
-    local dmg = num(readProp(w, "Damage")) or -1
-    local cls = className(w) or "?"
-    local tname = shortName(target) or "?"
-    local e = entry(target)
-    ExecuteInGameThread(function()
-        local o = live(e)
-        if not o then log("HIT: %s damage %.2f on %s: target gone", cls, dmg, tname) return end
-        local after = numbersOf(o)
-        local changes = {}
-        for n, v in pairs(before) do
-            local v2 = after[n]
-            if v2 and math.abs(v2 - v) > 0.001 then
-                changes[#changes + 1] = string.format("%s %.2f -> %.2f", n, v, v2)
-            end
+    local dmg = num(safe(function() return args[def[2]]:get() end))
+    local target = def[3] and safe(function() return args[def[3]]:get() end) or nil
+    log("HIT: %s %s %.2f on %s (weapon Damage %.2f)", cls, def[1], dmg or -1,
+        valid(target) and shortName(target) or "area", num(readProp(causer, "Damage")) or -1)
+end
+
+local function hookHitProbe()
+    if EFFECTS.probeHooked or not cfg.hitProbe then return end
+    EFFECTS.probeHooked = true
+    local ok = 0
+    for _, def in ipairs(APPLY) do
+        if pcall(RegisterHook, "/Script/Engine.GameplayStatics:" .. def[1], function(ctx, ...) onApply(def, ...) end) then
+            ok = ok + 1
         end
-        table.sort(changes)
-        log("HIT: %s damage %.2f on %s: %s", cls, dmg, tname,
-            #changes > 0 and table.concat(changes, ", ") or "no number changed on the next frame")
-    end)
+    end
+    log("EFFECTS: hit probe in (%d / 3 engine damage functions)", ok)
 end
 
 -- raise the host's copy of a weapon's damage (a new raw value is raised again, ours is left)
@@ -347,8 +320,6 @@ local function onWeaponHit(fname, ctx, hitParam)
     local w = safe(function() return ctx:get() end)
     if not valid(w) or safe(function() return w:HasAuthority() end) ~= true then return end
     raiseWeapon(w, fname)
-    -- HitActor(Server) then HitActor run for the same shot: the probe watches HitActor only
-    if fname == "HitActor" then probeHit(fname, w, hitParam) end
 end
 
 -- v0.6.2: weapons that do not go through HitActor (flamethrower, laser, electric, cryo... to
@@ -377,6 +348,7 @@ function hookWeapons()
         end
     end
     log("EFFECTS: weapon damage hooks in (%d / 4, +%d%%)", ok, math.floor(bonusDamage() * 100 + 0.5))
+    hookHitProbe()
 end
 
 ---------------------------------------------------------------------------

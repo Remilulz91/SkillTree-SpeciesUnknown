@@ -101,6 +101,8 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.6.3** — hit probe on the engine's damage functions (ApplyDamage, ApplyPointDamage,
+  ApplyRadialDamage): the damage the game really sends for the first 8 weapon hits.
 - **0.6.2** — weapon damage also raised 2 s after the host's game creates a weapon (for the
   weapons that may not go through HitActor: flamethrower, laser, electric, cryo). Hit probe logs
   every number of the target that changed (the monsters' health is not under the usual names).
