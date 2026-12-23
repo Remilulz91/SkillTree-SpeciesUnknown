@@ -390,7 +390,13 @@ local function keepProp(w, st, prop, factor, isInt)
     local k = st[prop]
     if k and math.abs(v - k.set) < 0.0001 then return nil end
     local set = v * factor
-    if isInt then set = math.floor(set + 0.5) end
+    if isInt then
+        set = math.floor(set + 0.5)
+        -- v0.8.2: small counts (electric gun: 1 charge, 3 in reserve) gained nothing once
+        -- rounded: a raised count of 2 or more gets at least +1 (a single charge stays 1)
+        if factor > 1 and set <= v and v >= 2 then set = v + 1 end
+    end
+    if math.abs(set - v) < 0.0001 then return nil end   -- nothing would change
     st[prop] = { raw = v, set = set }
     pcall(function() w[prop] = set end)
     return string.format("%s %s -> %s", prop, isInt and string.format("%d", v) or string.format("%.4g", v),

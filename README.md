@@ -101,6 +101,9 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.8.2** — Max ammo +15%: a count of 2 or more gets at least +1 once rounded (electric gun
+  reserve 3 -> 4; its single charge stays 1). Every weapon verified on pick-up: laser 50 -> 57,
+  flamethrower 60 -> 69, cryo 50 -> 57, rifle 30 -> 35, SMG 40 -> 46, shotgun 5 -> 6.
 - **0.8.1** — Weapons branch: the host's weapons are also changed when picked up
   (GrabNewWeapon), as the laser and the flamethrower never went through Fire / CE_OnFire. Their
   ammo-like values are logged once per weapon class ("AIMPROBE").
