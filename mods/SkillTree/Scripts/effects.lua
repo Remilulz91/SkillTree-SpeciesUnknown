@@ -76,6 +76,9 @@ function bonusDamage()
 end
 
 function spreadCut() return SK.owned.spread1 and 0.10 or 0 end
+function regenBonus() return SK.owned.regen1 and 0.15 or 0 end
+function drainCut() return SK.owned.drain1 and 0.10 or 0 end
+function slideBonus() return SK.owned.slide1 and 0.10 or 0 end
 function ammoBonus() return SK.owned.ammo1 and 0.15 or 0 end
 
 function bonusSpeed()
@@ -224,7 +227,9 @@ local function applyAll(e, why)
         if changed then st.healthSet = true end
     end
     if bonusSpeed() > 0 and why == "spawn" then applySpeed(pawn, st) end
-    if why == "spawn" then hookDamageTrace() hookArmor() hookWeapons() hookAim() end
+    if why == "spawn" then hookDamageTrace() hookArmor() hookWeapons() hookAim() hookStamina()
+        EFFECTS.stamina = {}   -- a new character: addresses of old ones may be reused
+    end
     if why == "late" then log("EFFECTS: %s speed 30 s after landing: %s", shortName(pawn), moveText(pawn)) end
 end
 
@@ -388,8 +393,8 @@ local function keepProp(w, st, prop, factor, isInt)
     if isInt then set = math.floor(set + 0.5) end
     st[prop] = { raw = v, set = set }
     pcall(function() w[prop] = set end)
-    return string.format("%s %s -> %s", prop, isInt and string.format("%d", v) or string.format("%.3f", v),
-        isInt and string.format("%d", set) or string.format("%.3f", set))
+    return string.format("%s %s -> %s", prop, isInt and string.format("%d", v) or string.format("%.4g", v),
+        isInt and string.format("%d", set) or string.format("%.4g", set))
 end
 
 local function restoreProps(w, st)
@@ -444,6 +449,60 @@ function hookAim()
     end
     log("EFFECTS: host weapon hooks in (%d / 2: spread -%d%%, max ammo +%d%%)", ok,
         math.floor(spreadCut() * 100 + 0.5), math.floor(ammoBonus() * 100 + 0.5))
+end
+
+---------------------------------------------------------------------------
+-- Stamina branch (v0.8.0, Host): Recovery +15%, Use -10%, Slide +10%
+---------------------------------------------------------------------------
+-- The host's own character only (each player's game runs his stamina). The game's values
+-- (measured with SkillTreeDiag): StaminaIncreaseSpeed 0.01, StaminaDecreaseSpeed 0.01 (stamina
+-- 0..1), SlidingSpeed 650. Kept like the speed: before each UpdateStamina / SlideMovement /
+-- BPI_Sliding_StartSliding of the host's character, a new raw value the game wrote (stamina
+-- upgrade level...) is changed again, ours is left alone. No timer.
+EFFECTS.stamina = {}       -- character address -> { prop = { raw, set } }
+EFFECTS.staminaLogs = 0
+
+local function onStaminaEvent(fname, ctx)
+    local o = safe(function() return ctx:get() end)
+    if not valid(o) then return end
+    local addr = safe(function() return o:GetAddress() end) or 0
+    local st = EFFECTS.stamina[addr]
+    if st == false then return end
+    if not st then
+        local mine = safe(function() return o:IsLocallyControlled() end) == true
+            and safe(function() return o:HasAuthority() end) == true
+        if not mine then EFFECTS.stamina[addr] = false return end
+        st = {}
+        EFFECTS.stamina[addr] = st
+    end
+    local changes = {}
+    local function keep(prop, factor)
+        local c = keepProp(o, st, prop, factor, false)
+        if c then changes[#changes + 1] = c end
+    end
+    if regenBonus() > 0 then keep("StaminaIncreaseSpeed", 1 + regenBonus()) end
+    if drainCut() > 0 then keep("StaminaDecreaseSpeed", 1 - drainCut()) end
+    if slideBonus() > 0 then keep("SlidingSpeed", 1 + slideBonus()) end
+    if #changes > 0 and (EFFECTS.staminaLogs < 6 or cfg.debugLogs) then
+        EFFECTS.staminaLogs = EFFECTS.staminaLogs + 1
+        log("STAMINA: %s (%s): %s", shortName(o) or "?", fname, table.concat(changes, ", "))
+    end
+end
+
+function hookStamina()
+    if EFFECTS.staminaHooked or (regenBonus() <= 0 and drainCut() <= 0 and slideBonus() <= 0) then return end
+    EFFECTS.staminaHooked = true
+    local ok, names = 0, {}
+    for _, fname in ipairs({ "UpdateStamina", "SlideMovement", "BPI_Sliding_StartSliding" }) do
+        for _, cls in ipairs({ CHARACTER_CLASS, PARENT_CLASS }) do
+            if pcall(RegisterHook, cls .. ":" .. fname, function(ctx) onStaminaEvent(fname, ctx) end) then
+                ok = ok + 1
+                names[#names + 1] = (cls:match("%.([%w_]+)$") or "?") .. ":" .. fname
+            end
+        end
+    end
+    log("EFFECTS: stamina hooks in (%d: %s; recovery +%d%%, use -%d%%, slide +%d%%)", ok, table.concat(names, ", "),
+        math.floor(regenBonus() * 100 + 0.5), math.floor(drainCut() * 100 + 0.5), math.floor(slideBonus() * 100 + 0.5))
 end
 
 -- v0.6.2: weapons that do not go through HitActor (flamethrower, laser, electric, cryo... to
@@ -594,5 +653,5 @@ if not okWeapons then log("EFFECTS: weapon watch failed (damage raised on hits o
 local okNotify, errNotify = pcall(NotifyOnNewObject, CHARACTER_CLASS, function(obj)
     onCharacterCreated(obj)
 end)
-log(okNotify and "EFFECTS: watching mission characters (max HP, damage taken, speed, weapon damage, spread, ammo)" or "EFFECTS: watch failed: %s",
+log(okNotify and "EFFECTS: watching mission characters (max HP, damage taken, speed, weapon damage, spread, ammo, stamina)" or "EFFECTS: watch failed: %s",
     tostring(errNotify))

@@ -101,6 +101,10 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.8.0** — Stamina branch (host's own character): Recovery +15% (StaminaIncreaseSpeed),
+  Use -10% (StaminaDecreaseSpeed), Slide +10% (SlidingSpeed), kept before each UpdateStamina /
+  SlideMovement / BPI_Sliding_StartSliding (new raw values changed again). First changes logged
+  ("STAMINA").
 - **0.7.0** — tree reorganised (13 skills): Combat keeps Damage +5% / +5% (the host's game
   applies the crew's hits, proven: a moray received 14.70 from a 14 → 14.70 pistol); Spread -10%
   and Max ammo +15% moved to a new Host branch, Weapons (aimed and kept on each shooter's own
