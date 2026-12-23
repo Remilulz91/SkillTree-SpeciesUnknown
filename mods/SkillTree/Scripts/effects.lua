@@ -240,7 +240,7 @@ function onCharacterCreated(obj)
     -- v0.5.9: game thread timers (later), same delays
     later(2000, function() timed("effects", function() applyAll(e, "spawn") end) end, "effects")
     later(7000, function() timed("effects", function() applyAll(e, "check") end) end, "effects")
-    if bonusSpeed() > 0 then
+    if bonusSpeed() > 0 and cfg.debugLogs then   -- v0.9.0: speed check 30 s later, tests only
         later(30000, function() timed("effects", function() applyAll(e, "late") end) end, "effects")
     end
 end
@@ -627,7 +627,7 @@ local function onCheckDamage(ctx, damage, damageType)
             after = num(readProp(o, "Health")) or after
             lost = hp - after
         end
-        if EFFECTS.armorChecks < 20 or cfg.debugLogs then
+        if EFFECTS.armorChecks < 5 or cfg.debugLogs then   -- v0.9.0: 5 lines (20 while testing)
             EFFECTS.armorChecks = EFFECTS.armorChecks + 1
             log("ARMOR: %s hit for %.2f -> %.2f (-%d%%, %s): Health %.1f -> %.1f (lost %.2f)",
                 shortName(o) or "?", d, want, math.floor(cut * 100 + 0.5), EFFECTS.armorMode, hp, after, lost)

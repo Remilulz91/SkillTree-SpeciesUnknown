@@ -10,8 +10,8 @@ next to **CHALLENGES**. Third mod of the series, after
 
 ## Status
 
-**In development — no release yet.** Current step: v0.3, points, purchases and respec on the
-**Skills** page (Escape menu, under *Challenges*). No effect in the game yet. Diagnostic: `mods/SkillTreeDiag` (read-only, v0.5).
+**In development — no release yet.** All 13 skills work and were tested in solo (v0.9).
+Multiplayer tests (a friend without the mod in the host's game) come before v1.0.
 
 The mod's texts follow the game's language: French when the game is in French, English otherwise
 (read from the game's own *Challenges* button every time the menu opens; `language` in
@@ -27,7 +27,8 @@ overpowered.
 - **Fewer points than skills**: you pick a specialisation, you never unlock everything.
 - **Points earned per successful mission** (extraction), not per kill.
 - **Edited in the lobby / ship only**; read-only during a mission. Free respec in the lobby.
-- **Host-side effects only** in v1 (what the server decides: health, damage...).
+- **Only the host needs the mod**: Crew skills change what the host's game decides for everyone
+  (health, damage taken, weapon damage); Host skills change the host's own character and weapons.
 - Kill switch in `config.lua`, saved in the mod's own file (the game's save is never touched).
 
 ## The tree
@@ -45,10 +46,11 @@ for 13 skills: you pick a specialisation. Respec in the lobby gives the points b
 | Max HP +10 | | | | Slide +10% |
 | Damage taken -5% | | | | |
 
-## Points, purchases, save (0.3)
+## Points, purchases, save
 
-- **1 point per successful mission** (the host's game: `FinishGame(Multi)` with a success), 8 at
-  most. A death / game over gives nothing.
+- **1 point per successful mission**, 8 at most: the host's game ends the mission
+  (`FinishGame(Multi)`) with the contract's objective met (kill, destroy the area, capture, extract
+  the data). A capture where the specimen is killed, a death or a game over gives nothing.
 - **Unlocking**: in the lobby (aboard the ship), click a skill to see it, click it again to unlock
   it: 1 point + its U.Credits, taken from the game's wallet (refused if the wallet does not go down).
 - **Reset points** (button next to the points): click twice; every skill becomes a point again,
@@ -57,6 +59,19 @@ for 13 skills: you pick a specialisation. Respec in the lobby gives the points b
 - Saved in `ue4ss\Mods\SkillTree\skills.txt`, never in the game's save.
 - Tests: `testPoints = N` in `config.lua` adds N points (not saved), `resetSkills = true` starts
   every launch from nothing.
+
+## How each skill works
+
+| Skill | Who | What the mod changes |
+|---|---|---|
+| Max HP +10 / +20 | Crew | Every crew member's max health (and health), set when his character is created |
+| Damage taken -5% / -10% | Crew | The cut part of each hit is given back right after it (see Known limits) |
+| Damage +5% / +10% | Crew | The host's copy of every weapon (the host's game applies every hit of the crew) |
+| Speed +4% / +8% | Host | Walk and sprint speed (walk 187 -> 202, sprint 450 -> 486), kept on every sprint change |
+| Spread -10% | Host | The spread values of the host's weapons, before each shot and on pick-up |
+| Max ammo +15% | Host | Magazine and reserve of the host's weapons (pistol 30 / 60 -> 35 / 69) |
+| Recovery +15% / Use -10% | Host | How fast the host's stamina comes back / runs out |
+| Slide +10% | Host | The host's sliding speed (650 -> 715) |
 
 ## Known limits
 
@@ -67,6 +82,12 @@ for 13 skills: you pick a specialisation. Respec in the lobby gives the points b
 - **Speed (Mobility) is a Host skill:** each player's own game moves his character (the game
   rewrites the walk speed on every sprint), so the host's mod can only speed up the host. The
   branch moved from Crew to Host in 0.5.11.
+- **Weapons branch is a Host skill:** a shot is aimed and the magazine kept on each shooter's own
+  machine, so the host's mod can only change the host's weapons. A weapon the host drops gets its
+  game values back when another player fires it.
+- **Electric gun:** its single charge stays 1 with Max ammo +15% (2 would double the weapon); its
+  reserve goes 3 -> 4.
+- **Slide +10%:** the value is changed (650 -> 715), but the difference is hard to see in game.
 - **Max HP, other players (to test):** their game raises their health from 100 to 120 when it
   receives the host's value, which may show the game's healing flash on their screen once,
   when they land.
@@ -75,14 +96,15 @@ for 13 skills: you pick a specialisation. Respec in the lobby gives the points b
 
 ```
 mods/SkillTree/        the mod
-mods/SkillTreeDiag/    read-only diagnostic (moved to archive/ once the mod works)
+archive/SkillTreeDiag/ read-only diagnostic used to build the mod (not installed, not released)
 tools/                 install.bat (copy), install-dev.bat (link), uninstall.bat, find-mods.bat
 media/                 Nexus Mods pictures
 ```
 
 ## Diagnostic (SkillTreeDiag)
 
-Install with `tools\install-dev.bat`, launch the game. The log is written next to the mod:
+Kept in `archive/` since v0.9.0. To use it again, copy `archive\SkillTreeDiag` into `mods\`, then
+install with `tools\install-dev.bat` and launch the game. The log is written next to the mod:
 `ue4ss\Mods\SkillTreeDiag\SkillTreeDiag_<date>.log` (the project folder with install-dev).
 
 | Keys | Action |
@@ -101,6 +123,10 @@ Install with `tools\install-dev.bat`, launch the game. The log is written next t
 
 _No release yet._ Development versions:
 
+- **0.9.0** — clean-up before v1: SkillTreeDiag moved to `archive/` (no longer installed or
+  released); test logs off by default (`sprintProbe` off, speed check at 30 s only with
+  `debugLogs`, 5 damage taken lines instead of 20). README: status, how each skill works, known
+  limits.
 - **0.8.2** — Max ammo +15%: a count of 2 or more gets at least +1 once rounded (electric gun
   reserve 3 -> 4; its single charge stays 1). Every weapon verified on pick-up: laser 50 -> 57,
   flamethrower 60 -> 69, cryo 50 -> 57, rifle 30 -> 35, SMG 40 -> 46, shotgun 5 -> 6.
