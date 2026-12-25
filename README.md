@@ -123,6 +123,10 @@ install with `tools\install-dev.bat` and launch the game. The log is written nex
 
 _No release yet._ Development versions:
 
+- **0.9.1** — fix: Recovery +15% could be applied twice on a mission character (0.015 -> 0.01725
+  -> 0.01984): the stamina records were all cleared 2 s after a character appeared, after the
+  bonus. Only the new character's (or weapon's) record is dropped now, when it is created.
+  TMP and revolver verified (TMP 40 / 120 -> 46 / 138, revolver 8 / 16 -> 9 / 18).
 - **0.9.0** — clean-up before v1: SkillTreeDiag moved to `archive/` (no longer installed or
   released); test logs off by default (`sprintProbe` off, speed check at 30 s only with
   `debugLogs`, 5 damage taken lines instead of 20). README: status, how each skill works, known

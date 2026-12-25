@@ -227,15 +227,18 @@ local function applyAll(e, why)
         if changed then st.healthSet = true end
     end
     if bonusSpeed() > 0 and why == "spawn" then applySpeed(pawn, st) end
-    if why == "spawn" then hookDamageTrace() hookArmor() hookWeapons() hookAim() hookStamina()
-        EFFECTS.stamina = {}   -- a new character: addresses of old ones may be reused
-    end
+    if why == "spawn" then hookDamageTrace() hookArmor() hookWeapons() hookAim() hookStamina() end
     if why == "late" then log("EFFECTS: %s speed 30 s after landing: %s", shortName(pawn), moveText(pawn)) end
 end
 
 function onCharacterCreated(obj)
     local e = entry(obj)
     if not e or (e.path or ""):find("Default__", 1, true) then return end
+    -- v0.9.1: a new character may reuse an old one's address: its stamina record is dropped
+    -- now, at creation. v0.8.0 cleared every record 2 s later, after the stamina bonus had
+    -- already been applied: it was applied a second time (0.015 -> 0.01725 -> 0.01984).
+    local a = safe(function() return obj:GetAddress() end)
+    if a then EFFECTS.stamina[a] = nil end
     ExecuteInGameThread(function() timed("effects", function() applyAll(e, "early") end) end)
     -- v0.5.9: game thread timers (later), same delays
     later(2000, function() timed("effects", function() applyAll(e, "spawn") end) end, "effects")
@@ -570,6 +573,8 @@ end
 -- v0.6.2: weapons that do not go through HitActor (flamethrower, laser, electric, cryo... to
 -- check) get the raise too: 2 s after the host's game creates a weapon, its Damage is raised.
 local function onWeaponCreated(obj)
+    local a = safe(function() return obj:GetAddress() end)   -- v0.9.1: same for a new weapon
+    if a then EFFECTS.weapons[a] = nil EFFECTS.aim[a] = nil end
     if bonusDamage() <= 0 then return end
     local e = entry(obj)
     if not e or (e.path or ""):find("Default__", 1, true) then return end
